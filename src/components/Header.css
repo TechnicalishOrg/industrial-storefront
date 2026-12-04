@@ -1,0 +1,101 @@
+.header {
+    background-color: var(--secondary);
+    display: grid;
+    grid-template-columns: 20rem 2fr 2.5rem 2.5rem;
+    grid-template-rows: 1fr 1fr;
+    grid-template-areas: "logo search-bar profile-button cart-button" "nav-links nav-links nav-links nav-links";
+    justify-content: space-between;
+    align-items: center;   
+}
+.logo {
+    display: flex;
+    flex-direction: row;
+    justify-content: left;
+    align-items: center;
+    grid-area: logo;
+}
+.logo img {
+    width: 6rem;
+    padding: 0rem 1rem;
+    overflow: hidden;
+}
+.logo p {
+    font-size: 1.5rem;
+    font-weight: bold;
+    color: var(--primary);
+}
+.logo p.hide {
+    display: none;
+}
+.profile-button {
+    width: 2rem;
+    background: none;
+    border: none;
+    cursor: pointer;
+    grid-area: profile-button;
+    justify-content: center;
+    align-items: center;
+}
+.profile-button svg {
+    width: 1.5rem;
+    height: 1.5rem;
+}
+.search-bar {
+    margin: 0 0.5rem;
+    display: flex;
+    flex-direction: row;
+    justify-content: center;
+    align-items: center;
+    gap: 0.5rem;
+    grid-area: search-bar;
+}
+.search-bar input {
+    width: 100%;
+    padding: 0.5rem;
+    border-radius: 0.25rem;
+    border: 1px solid var(--secondary);
+}
+.search-button {
+    width: 2rem;
+    background: none;
+    border: none;
+    cursor: pointer;
+    grid-area: search-button;
+    justify-content: center;
+    align-items: center;
+}
+.search-button svg {
+    width: 1.5rem;
+    height: 1.5rem;
+}
+.cart-button {
+    width: 2rem;
+    background: none;
+    border: none;
+    cursor: pointer;
+    grid-area: cart-button;
+    justify-content: center;
+    align-items: center;
+}
+.cart-button svg {
+    width: 1.5rem;
+    height: 1.5rem;
+}
+.nav-links {
+    display: flex;
+    flex-direction: row;
+    justify-content: center;
+    align-items: center;
+    gap: 1rem;
+    grid-area: nav-links;
+}
+@media only screen and (max-width: 767px) {
+    .header {
+        grid-template-columns: 5rem 1fr 2.5rem 2.5rem;
+        grid-template-rows: 1fr 1fr 1fr;
+        grid-template-areas: "logo logo profile-button cart-button" "search-bar search-bar search-bar search-bar" "nav-links nav-links nav-links nav-links";
+    }
+    .logo p {
+        display: none;
+    }
+}

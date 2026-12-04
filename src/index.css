@@ -1,0 +1,65 @@
+:root {
+	font-family: Arial, 'Helvetica Neue', sans-serif;
+	color: #17191b;
+	background: #f7f6f1;
+	font-synthesis: none;
+	text-rendering: optimizeLegibility;
+	-webkit-font-smoothing: antialiased;
+	-moz-osx-font-smoothing: grayscale;
+	font-optical-sizing: auto;
+	font-weight: 400;
+}
+
+* {
+	box-sizing: border-box;
+}
+
+html {
+	min-width: 320px;
+	scroll-behavior: smooth;
+}
+
+body {
+	min-width: 320px;
+	min-height: 100vh;
+	margin: 0;
+}
+
+body,
+button,
+input,
+textarea,
+select {
+	font-family: Arial, 'Helvetica Neue', sans-serif;
+}
+
+button,
+a,
+input,
+select,
+textarea {
+	-webkit-tap-highlight-color: transparent;
+}
+
+button {
+	color: inherit;
+}
+
+a {
+	color: inherit;
+}
+
+img {
+	display: block;
+	max-width: 100%;
+}
+
+::selection {
+	color: #14191e;
+	background: #ffda25;
+}
+
+:focus-visible {
+	outline: 2px solid #1262d4;
+	outline-offset: 3px;
+}

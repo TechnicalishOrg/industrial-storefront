@@ -1,0 +1,144 @@
+@import url('https://fonts.googleapis.com/css2?family=Archivo+Black&family=DM+Mono:wght@400;500&display=swap');
+
+:root {
+  font-family: 'DM Mono', monospace;
+  color: #161a17;
+  background: #dfe3dd;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+
+* { box-sizing: border-box; }
+
+html, body, #app {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+
+button { font: inherit; }
+
+.experience {
+  position: relative;
+  display: grid;
+  grid-template-rows: 72px minmax(0, 1fr) 72px;
+  width: 100%;
+  height: 100%;
+  background:
+    linear-gradient(rgba(22, 26, 23, 0.055) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(22, 26, 23, 0.055) 1px, transparent 1px),
+    #dfe3dd;
+  background-size: 48px 48px;
+}
+
+.masthead, .controls {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 32px;
+  font-size: 11px;
+  letter-spacing: 0;
+}
+
+.masthead {
+  border-bottom: 1px solid rgba(22, 26, 23, 0.18);
+}
+
+.stage {
+  position: relative;
+  min-height: 0;
+  overflow: hidden;
+}
+
+#object-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+}
+
+#object-canvas.is-dragging { cursor: grabbing; }
+
+.shadow {
+  position: absolute;
+  left: 50%;
+  bottom: 9%;
+  width: min(38vw, 480px);
+  height: 38px;
+  transform: translateX(-50%);
+  border-radius: 50%;
+  background: rgba(20, 24, 21, 0.19);
+  filter: blur(12px);
+  pointer-events: none;
+}
+
+.status {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  transform: translate(-50%, -50%);
+  font-size: 10px;
+  transition: opacity 300ms ease;
+}
+
+.status.is-hidden { opacity: 0; }
+.status.is-error { color: #982e22; }
+
+.status-dot {
+  width: 7px;
+  height: 7px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  animation: pulse 1s steps(2, end) infinite;
+}
+
+.status.is-error .status-dot { background: currentColor; }
+
+.controls {
+  border-top: 1px solid rgba(22, 26, 23, 0.18);
+}
+
+.controls button {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  height: 36px;
+  border: 0;
+  border-bottom: 1px solid #161a17;
+  padding: 0;
+  color: #161a17;
+  background: transparent;
+  cursor: pointer;
+  font-size: 10px;
+}
+
+.controls button:hover { opacity: 0.62; }
+
+.spin-icon {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  border: 1px solid #161a17;
+  border-radius: 50%;
+  font-size: 16px;
+}
+
+@keyframes pulse {
+  50% { opacity: 0.25; }
+}
+
+@media (max-width: 700px) {
+  .experience { grid-template-rows: 58px minmax(0, 1fr) 58px; }
+  .masthead, .controls { padding-inline: 18px; }
+  .masthead span:last-child { display: none; }
+  .shadow { width: 64vw; }
+}

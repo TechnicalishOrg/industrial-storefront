@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect width="64" height="64" fill="#ffd51c" />
+  <g transform="skewX(-5)">
+    <text x="8" y="47" fill="#17191b" font-family="Arial Narrow, Impact, sans-serif" font-size="44" font-weight="800" letter-spacing="-5">B</text>
+    <text x="31" y="47" fill="#1665d8" font-family="Arial Narrow, Impact, sans-serif" font-size="44" font-weight="800" letter-spacing="-5">D</text>
+  </g>
+</svg>

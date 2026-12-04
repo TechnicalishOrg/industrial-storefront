@@ -1,0 +1,47 @@
+.footer {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    background-color: var(--secondary);
+}
+.footer-container {
+    display: flex;
+    flex-direction: row;
+    justify-content: space-around;
+    align-items: center;
+    padding: 20px;
+}
+.footer-nav-links,
+.social-links,
+.contact-links{
+    display: flex;
+    flex-direction: column;
+    gap: 15px;
+}
+
+.footer-bottom {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 20px;
+    padding: 20px;
+}
+.footer-bottom .contact-links {
+    justify-self: end;
+}
+.footer-bottom p {
+    justify-self: start;
+}
+.contact-links svg {
+  height: 1rem;
+  width: auto;
+  vertical-align: -0.125em; /* Optional: aligns the icon visually with the text baseline */
+}
+.contact-links a {
+    color: var(--primary);
+    text-decoration: none;
+}
+.footer-bottom p {
+    grid-column: 3/4;
+    text-align: center;
+    margin: 0;
+}
