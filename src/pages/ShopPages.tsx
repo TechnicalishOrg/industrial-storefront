@@ -546,7 +546,7 @@ export function AuthPage({ mode = 'login' }: { mode?: 'login' | 'register' | 'ad
 				setPhase('reset-code');
 				return;
 			}
-			const authenticatedUser = await login(email, String(data.get('password')));
+			const authenticatedUser = await login(email, String(data.get('password')), mode === 'admin');
 			if (mode === 'admin' && authenticatedUser.role !== 'admin') {
 				await signOut();
 				setError('Email or password is incorrect.');

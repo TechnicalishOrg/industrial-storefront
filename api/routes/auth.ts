@@ -149,19 +149,24 @@ authRouter.post('/login', loginLimiter, async (request, response) => {
 	const user = await UserModel.findOne({ email: input.email.toLowerCase() })
 		.select('+passwordHash name email phone role emailVerified');
 
-	console.log('LOGIN DEBUG', {
-		email: input.email,
-		userFound: !!user,
-		userEmailVerified: user?.emailVerified,
-		hasPasswordHash: !!user?.passwordHash,
-		passwordHashType: typeof user?.passwordHash,
-		inputPasswordLength: input.password.length
-	});
+	const passwordMatches = await verifyPassword(input.password, user?.passwordHash ?? dummyPasswordHash);
+
+	if (!user || !user.emailVerified || !passwordMatches || user.role === 'admin') {
+		response.status(401).json({ error: 'Email or password is incorrect.' });
+		return;
+	}
+	await regenerateSession(request, String(user._id));
+	response.json({ user: serializeUser(user) });
+});
+
+authRouter.post('/admin/login', loginLimiter, async (request, response) => {
+	const input = loginSchema.parse(request.body);
+	const user = await UserModel.findOne({ email: input.email.toLowerCase() })
+		.select('+passwordHash name email phone role emailVerified');
 
 	const passwordMatches = await verifyPassword(input.password, user?.passwordHash ?? dummyPasswordHash);
-	console.log('PASSWORD MATCH RESULT:', passwordMatches);
 
-	if (!user || !user.emailVerified || !passwordMatches) {
+	if (!user || !user.emailVerified || !passwordMatches || user.role !== 'admin') {
 		response.status(401).json({ error: 'Email or password is incorrect.' });
 		return;
 	}

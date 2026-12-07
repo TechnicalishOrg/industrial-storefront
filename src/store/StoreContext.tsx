@@ -140,7 +140,7 @@ type StoreContextValue = {
 	removeFromCart: (productId: string) => Promise<void>;
 	clearCart: () => Promise<void>;
 	toggleWishlist: (productId: string) => Promise<void>;
-	login: (email: string, password: string) => Promise<User>;
+	login: (email: string, password: string, isAdmin?: boolean) => Promise<User>;
 	requestRegistrationCode: (details: { name: string; email: string; phone: string; password: string }) => Promise<void>;
 	resendRegistrationCode: (email: string) => Promise<void>;
 	verifyRegistrationCode: (email: string, code: string) => Promise<User>;
@@ -519,8 +519,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 		notify(wishlist.includes(productId) ? 'Removed from saved items' : 'Saved for later');
 	}, [wishlist, user, notify]);
 
-	const login = useCallback(async (email: string, password: string) => {
-		const result = await apiRequest<{ user: User }>('/auth/login', {
+	const login = useCallback(async (email: string, password: string, isAdmin = false) => {
+		const result = await apiRequest<{ user: User }>(isAdmin ? '/auth/admin/login' : '/auth/login', {
 			method: 'POST',
 			body: { email, password },
 		});
