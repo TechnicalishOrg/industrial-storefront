@@ -1,4 +1,5 @@
 import type { ErrorRequestHandler } from 'express';
+import multer from 'multer';
 import { ZodError } from 'zod';
 
 export const errorHandler: ErrorRequestHandler = (error, request, response, _next) => {
@@ -11,6 +12,14 @@ export const errorHandler: ErrorRequestHandler = (error, request, response, _nex
 				field: issue.path.join('.'),
 				message: issue.message,
 			})),
+		});
+		return;
+	}
+
+	if (error instanceof multer.MulterError) {
+		const tooLarge = error.code === 'LIMIT_FILE_SIZE';
+		response.status(tooLarge ? 413 : 400).json({
+			error: tooLarge ? 'Images must be 5 MB or smaller.' : 'The image upload is invalid.',
 		});
 		return;
 	}

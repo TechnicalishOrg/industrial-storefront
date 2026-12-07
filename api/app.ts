@@ -10,6 +10,7 @@ import { errorHandler } from './errors.ts';
 import { enforceTrustedOrigin } from './middleware.ts';
 import authRouter from './routes/auth.ts';
 import customerRouter from './routes/customer.ts';
+import { adminCollectionsRouter, collectionsRouter } from './routes/collections.ts';
 import { adminProductsRouter, productsRouter } from './routes/products.ts';
 
 const app = express();
@@ -88,6 +89,8 @@ app.get('/api/health', (_request, response) => {
 app.use('/api/auth', authRouter);
 app.use('/api/products', productsRouter);
 app.use('/api/admin/products', adminProductsRouter);
+app.use('/api', collectionsRouter);
+app.use('/api/admin/collections', adminCollectionsRouter);
 app.use('/api', customerRouter);
 app.use('/api', (_request, response) => response.status(404).json({ error: 'Not found.' }));
 app.use(errorHandler);

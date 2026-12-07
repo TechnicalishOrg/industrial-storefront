@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { config } from '../config.ts';
 import { sendOtpEmail } from '../email.ts';
 import { VerificationModel, UserModel } from '../models.ts';
+import { currentUser, requireUser } from '../middleware.ts';
 import { compareHashes, createOtp, hashOtp, hashPassword, verifyPassword } from '../security.ts';
 import { serializeUser } from '../serializers.ts';
 
@@ -59,7 +60,7 @@ authRouter.post('/register', otpLimiter, async (request, response) => {
 	await VerificationModel.findOneAndUpdate(
 		{ email, purpose: 'register' },
 		verification,
-		{ upsert: true, new: true, setDefaultsOnInsert: true },
+		{ upsert: true, setDefaultsOnInsert: true },
 	);
 	try {
 		await sendOtpEmail(email, code, 'register');
@@ -196,6 +197,105 @@ authRouter.get('/me', async (request, response) => {
 	response.json({ user: serializeUser(user) });
 });
 
+const profileSchema = z.object({
+	name: z.string().trim().min(2).max(100),
+	phone: phoneSchema,
+}).strict();
+authRouter.put('/profile', requireUser, async (request, response) => {
+	const input = profileSchema.parse(request.body);
+	const user = await UserModel.findByIdAndUpdate(
+		currentUser(request).id,
+		{ $set: input },
+		{ returnDocument: 'after', runValidators: true },
+	);
+	if (!user) {
+		response.status(401).json({ error: 'Authentication required.' });
+		return;
+	}
+	response.json({ user: serializeUser(user) });
+});
+
+const changeEmailSchema = z.object({ email: emailSchema }).strict();
+authRouter.post('/change-email', requireUser, otpLimiter, async (request, response) => {
+	const { email: rawEmail } = changeEmailSchema.parse(request.body);
+	const email = rawEmail.toLowerCase();
+	const owner = currentUser(request);
+	if (email === owner.email.toLowerCase()) {
+		response.status(400).json({ error: 'That is already your email address.' });
+		return;
+	}
+	if (await UserModel.exists({ email })) {
+		response.status(409).json({ error: 'That email address is already in use.' });
+		return;
+	}
+
+	const code = createOtp();
+	await VerificationModel.findOneAndUpdate(
+		{ email, purpose: 'email-change' },
+		{
+			email,
+			purpose: 'email-change',
+			userId: owner.id,
+			codeHash: hashOtp(email, 'email-change', code),
+			attempts: 0,
+			expiresAt: new Date(Date.now() + otpLifetimeMs),
+		},
+		{ upsert: true, setDefaultsOnInsert: true },
+	);
+	try {
+		await sendOtpEmail(email, code, 'email-change');
+	} catch {
+		await VerificationModel.deleteOne({ email, purpose: 'email-change', userId: owner.id });
+		response.status(503).json({ error: 'Email verification is temporarily unavailable.' });
+		return;
+	}
+	response.status(202).json({ message: 'A verification code has been sent to your new email address.' });
+});
+
+const verifyEmailChangeSchema = otpSchema;
+authRouter.post('/verify-email-change', requireUser, otpLimiter, async (request, response) => {
+	const input = verifyEmailChangeSchema.parse(request.body);
+	const email = input.email.toLowerCase();
+	const owner = currentUser(request);
+	const pending = await VerificationModel.findOne({
+		email,
+		purpose: 'email-change',
+		userId: owner.id,
+		expiresAt: mongoose.trusted({ $gt: new Date() }),
+		attempts: mongoose.trusted({ $lt: 5 }),
+	}).select('+codeHash');
+
+	if (!pending || !compareHashes(pending.codeHash, hashOtp(email, 'email-change', input.code))) {
+		if (pending) {
+			pending.attempts += 1;
+			await pending.save();
+			if (pending.attempts >= 5) await VerificationModel.deleteOne({ _id: pending._id });
+		}
+		response.status(400).json({ error: 'The code is invalid or expired.' });
+		return;
+	}
+
+	try {
+		const user = await UserModel.findByIdAndUpdate(
+			owner.id,
+			{ $set: { email, emailVerified: true } },
+			{ returnDocument: 'after', runValidators: true },
+		);
+		if (!user) {
+			response.status(401).json({ error: 'Authentication required.' });
+			return;
+		}
+		await VerificationModel.deleteOne({ _id: pending._id });
+		response.json({ user: serializeUser(user) });
+	} catch (error) {
+		if (error && typeof error === 'object' && 'code' in error && error.code === 11000) {
+			response.status(409).json({ error: 'That email address is already in use.' });
+			return;
+		}
+		throw error;
+	}
+});
+
 const resetRequestSchema = z.object({ email: emailSchema }).strict();
 authRouter.post('/forgot-password', otpLimiter, async (request, response) => {
 	const { email: rawEmail } = resetRequestSchema.parse(request.body);
@@ -212,7 +312,7 @@ authRouter.post('/forgot-password', otpLimiter, async (request, response) => {
 				attempts: 0,
 				expiresAt: new Date(Date.now() + otpLifetimeMs),
 			},
-			{ upsert: true, new: true, setDefaultsOnInsert: true },
+			{ upsert: true, setDefaultsOnInsert: true },
 		);
 		try {
 			await sendOtpEmail(email, code, 'reset');

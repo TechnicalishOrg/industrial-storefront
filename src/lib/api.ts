@@ -8,6 +8,38 @@ export class ApiError extends Error {
 	}
 }
 
+export function buildImageSrcSet(url: string): Record<number, string> | undefined {
+	if (url.startsWith('/api/products/images/')) {
+		const imageId = url.split('/').pop();
+		if (!imageId) return undefined;
+		const base = `/api/products/images/${imageId}`;
+		return {
+			200: `${base}/xtra-small`,
+			400: `${base}/xtra-small`,
+			800: `${base}/small`,
+			1200: `${base}/medium`,
+			1600: `${base}/big`,
+			2000: `${base}/large`,
+		};
+	}
+	if (url.startsWith('/assets/')) {
+		const assetPath = url.slice('/assets'.length);
+		return {
+			200: `/api/products/assets/xtra-small${assetPath}`,
+			400: `/api/products/assets/xtra-small${assetPath}`,
+			800: `/api/products/assets/small${assetPath}`,
+			1200: `/api/products/assets/medium${assetPath}`,
+			1600: `/api/products/assets/big${assetPath}`,
+			2000: `/api/products/assets/large${assetPath}`,
+		};
+	}
+	return undefined;
+}
+
+export function buildImageSizes(containerWidth: number): string {
+	return `(max-width: ${containerWidth}px) 100vw, ${containerWidth}px`;
+}
+
 export async function apiRequest<T>(
 	path: string,
 	options: {
@@ -16,14 +48,20 @@ export async function apiRequest<T>(
 		headers?: Record<string, string>;
 	} = {},
 ): Promise<T> {
-	const response = await fetch(`/api${path}`, {
+	const formBody = options.body instanceof FormData;
+	const base = import.meta.env.VITE_API_BASE ?? '';
+	const response = await fetch(`${base}/api${path}`, {
 		method: options.method ?? 'GET',
 		credentials: 'include',
 		headers: {
-			...(options.body === undefined ? {} : { 'Content-Type': 'application/json' }),
+			...(options.body === undefined || formBody ? {} : { 'Content-Type': 'application/json' }),
 			...options.headers,
 		},
-		body: options.body === undefined ? undefined : JSON.stringify(options.body),
+		body: options.body === undefined
+			? undefined
+			: options.body instanceof FormData
+				? options.body
+				: JSON.stringify(options.body),
 	});
 
 	if (response.status === 204) return undefined as T;

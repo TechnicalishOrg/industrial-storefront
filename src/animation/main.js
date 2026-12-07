@@ -241,6 +241,8 @@ mtlLoader.load('/assets/Bulldozed Gum Can - 50 pellets.mtl', (materials) => {
     pelletConfig = {
       model,
       mouthLocal: new THREE.Vector3(capCenter.x - center.x, capCenter.y - center.y, capBounds.max.z - center.z),
+      interiorCenter: bodyCenter.clone().sub(center),
+      canisterBottom: bodyBounds.min.z - center.z,
     };
     product.add(model);
     product.updateMatrixWorld(true);
@@ -300,14 +302,40 @@ function createPellets() {
   for (let index = 0; index < 18; index += 1) {
     const pellet = new THREE.Mesh(pelletTemplate.geometry, pelletTemplate.material);
     pellet.scale.setScalar(0.38);
-    pellet.visible = false;
+    const layer = Math.floor(index / 6);
+    const positionInLayer = index % 6;
+    const angle = positionInLayer * Math.PI / 3 + (layer % 2) * Math.PI / 6;
+    const radius = layer === 1 ? 0.35 : 0.72;
+    const startLocal = new THREE.Vector3(
+      pelletConfig.interiorCenter.x + Math.cos(angle) * radius,
+      pelletConfig.interiorCenter.y + Math.sin(angle) * radius,
+      pelletConfig.canisterBottom + 1.4 + layer * 1.6,
+    );
+    pellet.visible = true;
     pellet.userData = {
       active: false,
       delay: index * 0.07,
+      startLocal,
     };
     pellet.castShadow = true;
     pelletGroup.add(pellet);
+    positionPelletInCanister(pellet, startLocal);
   }
+}
+
+function positionPelletInCanister(pellet, localPosition) {
+  const worldPosition = pelletConfig.model.localToWorld(localPosition.clone());
+  pellet.position.copy(turntable.worldToLocal(worldPosition));
+}
+
+function resetPellets() {
+  pelletBodies.forEach((body) => physicsWorld.removeRigidBody(body));
+  pelletBodies.clear();
+  pelletGroup?.children.forEach((pellet) => {
+    pellet.visible = true;
+    pellet.userData.active = false;
+    positionPelletInCanister(pellet, pellet.userData.startLocal);
+  });
 }
 
 function animate(time) {
@@ -416,45 +444,37 @@ function animate(time) {
   updateCameraOrbit();
 
   if (pelletGroup && pelletConfig) {
-    if (sequenceTime < 5.4 || sequenceTime > 8.8) {
-      pelletGroup.children.forEach((pellet) => {
-        pellet.visible = false;
-        pellet.userData.active = false;
-        const body = pelletBodies.get(pellet);
-        if (body) {
-          physicsWorld.removeRigidBody(body);
-          pelletBodies.delete(pellet);
-        }
-      });
+    if (sequenceTime > 8.8) {
+      resetPellets();
     } else {
       pelletConfig.model.updateWorldMatrix(true, true);
-      const mouthPosition = pelletConfig.model.localToWorld(pelletConfig.mouthLocal.clone());
-      turntable.worldToLocal(mouthPosition);
-      const pelletTime = sequenceTime - 5.4;
+      pelletGroup.children.forEach((pellet) => {
+        if (pellet.userData.active) return;
 
-      pelletGroup.children.forEach((pellet, index) => {
-        const spawnTime = pellet.userData.delay;
-        if (pelletTime >= spawnTime && !pellet.userData.active) {
-          pellet.visible = true;
-          pellet.userData.active = true;
-          pellet.position.copy(mouthPosition);
-          pellet.position.x += (Math.random() - 0.5) * 0.18;
-          pellet.position.z += (Math.random() - 0.5) * 0.12;
-          const pelletPosition = turntable.localToWorld(pellet.position.clone());
-          const body = physicsWorld.createRigidBody(
-            RAPIER.RigidBodyDesc.dynamic()
-              .setTranslation(pelletPosition.x, pelletPosition.y, pelletPosition.z)
-              .setLinvel((Math.random() - 0.5) * 0.5, -0.6 - Math.random() * 0.4, (Math.random() - 0.5) * 0.5)
-              .setLinearDamping(0.12)
-              .setAngularDamping(1.2)
-              .setCcdEnabled(true),
-          );
-          physicsWorld.createCollider(
-            RAPIER.ColliderDesc.ball(0.18).setFriction(0.7).setRestitution(0.04),
-            body,
-          );
-          pelletBodies.set(pellet, body);
-        }
+        const pourTime = sequenceTime - 5.4 - pellet.userData.delay;
+        const releaseProgress = THREE.MathUtils.clamp(pourTime / 0.65, 0, 1);
+        const localPosition = pellet.userData.startLocal.clone().lerp(pelletConfig.mouthLocal, releaseProgress);
+        positionPelletInCanister(pellet, localPosition);
+
+        if (releaseProgress < 1) return;
+
+        const pelletPosition = turntable.localToWorld(pellet.position.clone());
+        pelletPosition.x += (Math.random() - 0.5) * 0.18;
+        pelletPosition.z += (Math.random() - 0.5) * 0.12;
+        const body = physicsWorld.createRigidBody(
+          RAPIER.RigidBodyDesc.dynamic()
+            .setTranslation(pelletPosition.x, pelletPosition.y, pelletPosition.z)
+            .setLinvel((Math.random() - 0.5) * 0.5, -0.6 - Math.random() * 0.4, (Math.random() - 0.5) * 0.5)
+            .setLinearDamping(0.12)
+            .setAngularDamping(1.2)
+            .setCcdEnabled(true),
+        );
+        physicsWorld.createCollider(
+          RAPIER.ColliderDesc.ball(0.18).setFriction(0.7).setRestitution(0.04),
+          body,
+        );
+        pelletBodies.set(pellet, body);
+        pellet.userData.active = true;
       });
     }
   }
@@ -548,12 +568,7 @@ resetButton.addEventListener('click', () => {
     physicsWorld.removeRigidBody(capBody);
     capBody = null;
   }
-  pelletBodies.forEach((body) => physicsWorld.removeRigidBody(body));
-  pelletBodies.clear();
-  pelletGroup?.children.forEach((pellet) => {
-    pellet.visible = false;
-    pellet.userData.active = false;
-  });
+  resetPellets();
   if (capDetached && pelletConfig) {
     pelletConfig.model.attach(capGroup);
     capGroup.position.copy(capLocalCenter);

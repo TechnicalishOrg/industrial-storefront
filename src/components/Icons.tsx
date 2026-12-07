@@ -1,6 +1,6 @@
 import type { ReactNode, SVGProps } from 'react';
 
-type IconName = 'bag' | 'user' | 'heart' | 'search' | 'arrow' | 'plus' | 'minus' | 'close' | 'menu' | 'box' | 'truck' | 'spark' | 'star' | 'check' | 'download' | 'grid' | 'chart' | 'users' | 'tag' | 'chevron' | 'eye' | 'trash' | 'globe' | 'shield' | 'rotate';
+type IconName = 'bag' | 'user' | 'heart' | 'search' | 'arrow' | 'plus' | 'minus' | 'close' | 'menu' | 'box' | 'truck' | 'spark' | 'star' | 'check' | 'download' | 'upload' | 'grid' | 'chart' | 'users' | 'tag' | 'chevron' | 'eye' | 'trash' | 'globe' | 'shield' | 'rotate';
 
 const paths: Record<IconName, ReactNode> = {
 	bag: <><path d="M5 8h14l1 13H4L5 8Z" /><path d="M9 9V6a3 3 0 0 1 6 0v3" /></>,
@@ -18,6 +18,7 @@ const paths: Record<IconName, ReactNode> = {
 	star: <path d="m12 3 2.7 5.5 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1-4.4-4.3 6.1-.9L12 3Z" />,
 	check: <path d="m5 12 4 4L19 6" />,
 	download: <><path d="M12 3v12" /><path d="m7 10 5 5 5-5" /><path d="M5 21h14" /></>,
+	upload: <><path d="M12 16V4" /><path d="m7 9 5-5 5 5" /><path d="M5 20h14" /></>,
 	grid: <><rect x="4" y="4" width="6" height="6" rx="1" /><rect x="14" y="4" width="6" height="6" rx="1" /><rect x="4" y="14" width="6" height="6" rx="1" /><rect x="14" y="14" width="6" height="6" rx="1" /></>,
 	chart: <><path d="M4 19V5" /><path d="M4 19h17" /><path d="m7 14 4-4 3 2 5-6" /></>,
 	users: <><circle cx="9" cy="8" r="3" /><path d="M3.5 20a5.5 5.5 0 0 1 11 0" /><path d="M16 5.5a3 3 0 0 1 0 5.8M17 15a5 5 0 0 1 3.5 4.8" /></>,

@@ -5,7 +5,9 @@ import { connectDatabase } from './db.ts';
 import {
 	AuditModel,
 	CartModel,
+	CollectionModel,
 	OrderModel,
+	ProductImageModel,
 	ProductModel,
 	UserModel,
 	VerificationModel,
@@ -17,7 +19,9 @@ await connectDatabase();
 await Promise.all([
 	AuditModel.init(),
 	CartModel.init(),
+	CollectionModel.init(),
 	OrderModel.init(),
+	ProductImageModel.init(),
 	ProductModel.init(),
 	UserModel.init(),
 	VerificationModel.init(),

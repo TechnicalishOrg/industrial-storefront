@@ -1,4 +1,4 @@
-export type ProductCategory = 'Fuel' | 'Carry' | 'Bundles';
+export type ProductCategory = string;
 
 export type Product = {
 	id: string;
@@ -8,6 +8,7 @@ export type Product = {
 	price: number;
 	compareAt?: number;
 	image: string;
+	images?: string[];
 	badge?: string;
 	rating: number;
 	reviews: number;

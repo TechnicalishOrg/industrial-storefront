@@ -11,11 +11,11 @@ export default function Privacy() {
 			</div>
 			<div className="content-body">
 				<h2>Information we keep</h2>
-				<p>When you create an account, we store your name, email address, phone number, and a salted password hash. Orders store the items purchased, delivery address, contact details, totals, and order status. Passwords are never stored in plain text. One-time verification codes are stored as keyed hashes and expire after five minutes.</p>
+				<p>When you create an account, we store your name, email address, phone number, and a salted password hash. You can also save and update delivery addresses in your account. Orders store the items purchased, delivery address, contact details, totals, and order status. Passwords are never stored in plain text. One-time verification codes are stored as keyed hashes and expire after five minutes; a code is required before an email change takes effect.</p>
 				<h2>How we use it</h2>
 				<p>Account information is used to sign you in, protect your account, show you your own orders, and fulfil purchases. Order details are also available to authorised store administrators for fulfilment and support. We do not sell personal information or expose one customer's cart, profile, or orders to another customer.</p>
 				<h2>Storage and service providers</h2>
-				<p>Authentication, carts, wishlists, catalogue data, and orders are stored in MongoDB. Session cookies are HttpOnly and inaccessible to page scripts. Guest cart and saved-item choices are stored in this browser until you clear them. Verification email is sent through the configured mail service; the local development setup captures messages in Mailpit on this machine instead of delivering them externally.</p>
+				<p>Authentication, saved addresses, carts, wishlists, catalogue data, and orders are stored in MongoDB. Session cookies are HttpOnly and inaccessible to page scripts. Guest cart and saved-item choices are stored in this browser until you clear them. Verification email is sent through the configured mail service; the local development setup captures messages in Mailpit on this machine instead of delivering them externally.</p>
 				<h2>Payments</h2>
 				<p>This site currently offers demonstration payment and cash-on-delivery records only. It does not collect card numbers or process payments.</p>
 				<h2>Retention and your choices</h2>

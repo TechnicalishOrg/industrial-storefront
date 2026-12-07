@@ -36,6 +36,18 @@ export type SafeUser = {
 	role: 'customer' | 'admin';
 };
 
+type AddressRecord = {
+	_id: unknown;
+	label: string;
+	name: string;
+	phone: string;
+	street: string;
+	city: string;
+	region: string;
+	postalCode: string;
+	isPrimary?: boolean;
+};
+
 export function serializeUser(user: UserRecord): SafeUser {
 	return {
 		id: String(user._id),
@@ -43,6 +55,20 @@ export function serializeUser(user: UserRecord): SafeUser {
 		email: user.email,
 		phone: user.phone ?? '',
 		role: user.role,
+	};
+}
+
+export function serializeAddress(address: AddressRecord) {
+	return {
+		id: String(address._id),
+		label: address.label,
+		name: address.name,
+		phone: address.phone,
+		street: address.street,
+		city: address.city,
+		region: address.region,
+		postalCode: address.postalCode,
+		isPrimary: address.isPrimary ?? false,
 	};
 }
 
@@ -55,6 +81,7 @@ export function serializeProduct(product: ProductRecord): Product & { active?: b
 		price: product.price,
 		compareAt: product.compareAt,
 		image: product.image,
+		images: product.images?.length ? product.images : [product.image],
 		badge: product.badge,
 		rating: product.rating,
 		reviews: product.reviews,

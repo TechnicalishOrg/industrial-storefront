@@ -1,12 +1,14 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Icon } from '../components/Icons';
+import { ResponsiveImage } from '../components/ResponsiveImage';
+import AddressFields from '../components/AddressFields';
 import { formatPrice } from '../data/products';
 import type { Product, ProductCategory } from '../data/products';
 import { useStore } from '../store/StoreContext';
-import type { Order } from '../store/StoreContext';
-import { ApiError, apiRequest } from '../lib/api';
+import type { Address, AddressInput, Order, User } from '../store/StoreContext';
+import { ApiError, apiRequest, buildImageSrcSet } from '../lib/api';
 
 const categories: Array<{ name: ProductCategory; number: string; image: string; note: string }> = [
 	{ name: 'Fuel', number: '01', image: '/assets/canister-motion.png', note: 'Keep your edge.' },
@@ -25,7 +27,7 @@ function ProductCard({ product, index = 0 }: { product: Product; index?: number 
 		<article className="product-card" style={{ animationDelay: `${index * 55}ms` }}>
 			<div className={`product-card-image ${product.category === 'Carry' ? 'product-card-image--carry' : ''}`}>
 				<Link to={`/products/${product.id}`} aria-label={`View ${product.name}`}>
-					<img src={product.image} alt={product.name} loading="lazy" />
+					<ResponsiveImage src={product.image} alt={product.name} srcSet={buildImageSrcSet(product.image)} sizes="(max-width: 260px) 100vw, 260px" width={260} height={260} />
 				</Link>
 				{product.badge && <span className="product-badge">{product.badge}</span>}
 				<button className={`save-button ${saved ? 'is-saved' : ''}`} onClick={() => toggleWishlist(product.id)} type="button" aria-label={saved ? 'Remove from saved items' : 'Save item'} aria-pressed={saved}>
@@ -56,9 +58,19 @@ function SectionTitle({ eyebrow, title, action }: { eyebrow: string; title: stri
 }
 
 export function HomePage() {
-	const { products } = useStore();
+	const { products, collections } = useStore();
 	const featured = products.filter((product) => product.featured).slice(0, 4);
 	const arrivals = products.filter((product) => product.newArrival).slice(0, 3);
+	const collectionCards = collections.map((collection, index) => {
+		const preset = categories.find((category) => category.name === collection.name);
+		const productImage = products.find((product) => product.category === collection.name)?.image;
+		return {
+			...collection,
+			number: String(index + 1).padStart(2, '0'),
+			image: preset?.image ?? productImage ?? '/assets/neon-product-display.png',
+			note: preset?.note ?? 'Find your next essential.',
+		};
+	});
 	return (
 		<div className="home-page">
 			<section className="hero">
@@ -79,10 +91,10 @@ export function HomePage() {
 			</section>
 
 			<section className="category-section page-gutter">
-				<SectionTitle eyebrow="THE LINEUP / 01—03" title="Gear for the get-up-and-go." action={<Link className="text-link" to="/products">EXPLORE EVERYTHING <Icon name="arrow" size={16} /></Link>} />
-				<div className="category-grid">{categories.map((category) => <Link className="category-card" to={`/products?category=${category.name}`} key={category.name}>
-					<img src={category.image} alt="" loading="lazy" />
-					<span className="category-number">{category.number} / 03</span><span className="category-card-copy"><span>{category.note}</span><strong>{category.name}</strong></span><span className="category-arrow"><Icon name="arrow" size={18} /></span>
+				<SectionTitle eyebrow={`THE LINEUP / 01—${String(collectionCards.length).padStart(2, '0')}`} title="Gear for the get-up-and-go." action={<Link className="text-link" to="/products">EXPLORE EVERYTHING <Icon name="arrow" size={16} /></Link>} />
+				<div className="category-grid">{collectionCards.map((category) => <Link className="category-card" to={`/products?category=${encodeURIComponent(category.name)}`} key={category.id}>
+					<ResponsiveImage src={category.image} alt="" srcSet={buildImageSrcSet(category.image)} sizes="(max-width: 220px) 100vw, 220px" width={220} height={140} />
+					<span className="category-number">{category.number} / {String(collectionCards.length).padStart(2, '0')}</span><span className="category-card-copy"><span>{category.note}</span><strong>{category.name}</strong></span><span className="category-arrow"><Icon name="arrow" size={18} /></span>
 				</Link>)}</div>
 			</section>
 
@@ -92,7 +104,7 @@ export function HomePage() {
 			</section>
 
 			<section className="editorial-band">
-				<div className="editorial-photo"><img src="/assets/golden-hour-tins.png" alt="Bulldozed field flask and shift gum ready for the day" loading="lazy" /><span className="photo-caption">OUT THERE, DOING YOUR THING / 06:42 AM</span></div>
+				<div className="editorial-photo"><ResponsiveImage src="/assets/golden-hour-tins.png" alt="Bulldozed field flask and shift gum ready for the day" sizes="100vw" width={600} height={400} priority /><span className="photo-caption">OUT THERE, DOING YOUR THING / 06:42 AM</span></div>
 				<div className="editorial-copy"><Eyebrow>LESS TALK. MORE DO.</Eyebrow><h2>Ordinary<br />doesn’t get<br />the job done<span>.</span></h2><p>We make the small things that make a long day a little better. Thoughtful gear, real flavour, and nothing that gets in your way.</p><Link className="button button-light" to="/about">MEET BULLDOZED <Icon name="arrow" size={17} /></Link><span className="editorial-coordinate">19°04′ N / 72°52′ E</span></div>
 			</section>
 
@@ -130,7 +142,7 @@ export function NewsletterForm() {
 }
 
 export function ProductsPage() {
-	const { products } = useStore();
+	const { products, collections } = useStore();
 	const [params, setParams] = useSearchParams();
 	const [priceLimit, setPriceLimit] = useState(5000);
 	const [minRating, setMinRating] = useState(0);
@@ -162,14 +174,18 @@ export function ProductsPage() {
 		else next.delete('category');
 		setParams(next);
 	}
+	const categoryHeading = category === 'Fuel' ? 'Shift fuel.'
+		: category === 'Carry' ? 'Field gear.'
+			: category === 'Bundles' ? 'Good together.'
+				: category ? `${category}.` : 'The kit.';
 
 	return <main className="catalog-page page-gutter">
 		<div className="breadcrumb"><Link to="/">HOME</Link><span>/</span><span>THE SHOP</span>{category && <><span>/</span><span>{category.toUpperCase()}</span></>}</div>
-		<div className="catalog-heading"><div><Eyebrow>THE BULLDOZED LINEUP</Eyebrow><h1>{category ? category === 'Fuel' ? 'Shift fuel.' : category === 'Carry' ? 'Field gear.' : 'Good together.' : 'The kit.'}</h1><p>Good gear for early starts, long shifts, and everything after.</p></div><span className="catalog-count">{shownProducts.length.toString().padStart(2, '0')} OBJECTS</span></div>
+		<div className="catalog-heading"><div><Eyebrow>THE BULLDOZED LINEUP</Eyebrow><h1>{categoryHeading}</h1><p>Good gear for early starts, long shifts, and everything after.</p></div><span className="catalog-count">{shownProducts.length.toString().padStart(2, '0')} OBJECTS</span></div>
 		<div className="catalog-toolbar"><button className="filter-toggle" type="button" onClick={() => setFiltersOpen(!filtersOpen)}><Icon name="grid" size={16} /> FILTERS <span>({Number(Boolean(category)) + Number(inStockOnly) + Number(minRating > 0)})</span></button><span className="catalog-result-count">{shownProducts.length} PRODUCTS</span><label className="sort-control">SORT BY<select value={sort} onChange={(event) => { const next = new URLSearchParams(params); next.set('sort', event.target.value); setParams(next); }}><option value="featured">Featured</option><option value="newest">Newest</option><option value="price-low">Price: low to high</option><option value="price-high">Price: high to low</option><option value="rating">Top rated</option></select></label></div>
 		<div className={`catalog-layout ${filtersOpen ? 'filters-open' : ''}`}>
 			<aside className="filter-panel">
-				<div className="filter-group"><span className="filter-title">COLLECTION</span>{['All products', 'Fuel', 'Carry', 'Bundles'].map((name) => <button key={name} className={`filter-option ${(!category && name === 'All products') || category === name ? 'active' : ''}`} onClick={() => updateCategory(name === 'All products' ? '' : name)} type="button"><span>{name}</span><span>{name === 'All products' ? products.length.toString().padStart(2, '0') : products.filter((product) => product.category === name).length.toString().padStart(2, '0')}</span></button>)}</div>
+				<div className="filter-group"><span className="filter-title">COLLECTION</span><button className={`filter-option ${!category ? 'active' : ''}`} onClick={() => updateCategory('')} type="button"><span>All products</span><span>{products.length.toString().padStart(2, '0')}</span></button>{collections.map((collection) => <button key={collection.id} className={`filter-option ${category === collection.name ? 'active' : ''}`} onClick={() => updateCategory(collection.name)} type="button"><span>{collection.name}</span><span>{collection.productCount.toString().padStart(2, '0')}</span></button>)}</div>
 				<div className="filter-group"><label className="filter-title" htmlFor="price-filter">PRICE UP TO <span>{formatPrice(priceLimit)}</span></label><input id="price-filter" className="range-input" type="range" min="499" max="5000" step="100" value={priceLimit} onChange={(event) => setPriceLimit(Number(event.target.value))} /><div className="range-bounds"><span>₹499</span><span>₹5,000+</span></div></div>
 				<div className="filter-group"><span className="filter-title">RATING</span>{[0, 4.5, 4.8].map((rating) => <label className="check-option" key={rating}><input type="radio" name="rating" checked={minRating === rating} onChange={() => setMinRating(rating)} /><span>{rating ? `${rating}+ stars` : 'Any rating'}</span></label>)}</div>
 				<div className="filter-group"><label className="check-option"><input type="checkbox" checked={inStockOnly} onChange={(event) => setInStockOnly(event.target.checked)} /><span>In stock only</span></label></div>
@@ -239,7 +255,8 @@ export function ProductDetailPage() {
 		return <NotFoundPage />;
 	}
 	const currentProduct = product;
-	const image = activeImage || currentProduct.image;
+	const productImages = currentProduct.images?.length ? currentProduct.images : [currentProduct.image];
+	const image = productImages.includes(activeImage) ? activeImage : productImages[0];
 	const saved = wishlist.includes(currentProduct.id);
 	const related = products.filter((item) => item.id !== currentProduct.id && item.category === currentProduct.category).slice(0, 3);
 
@@ -263,7 +280,7 @@ export function ProductDetailPage() {
 	return <main className="detail-page page-gutter">
 		<div className="breadcrumb"><Link to="/">HOME</Link><span>/</span><Link to="/products">THE SHOP</Link><span>/</span><span>{product.name.toUpperCase()}</span></div>
 		<div className="product-detail-layout">
-			<div className={`detail-gallery ${product.category === 'Carry' ? 'detail-gallery--carry' : ''}`}><div className={`detail-main-image ${product.category === 'Carry' ? 'detail-main-image--carry' : ''}`}><img src={image} alt={product.name} /><span className="detail-image-index">BD / {product.sku}</span></div><div className="detail-thumbnails">{[product.image, '/assets/golden-hour-tins.png', '/assets/neon-product-display.png'].map((src, index) => <button key={src} className={image === src ? 'active' : ''} type="button" onClick={() => setActiveImage(src)} aria-label={`View product image ${index + 1}`}><img src={src} alt="" /></button>)}</div></div>
+			<div className={`detail-gallery ${product.category === 'Carry' ? 'detail-gallery--carry' : ''}`}><div className={`detail-main-image ${product.category === 'Carry' ? 'detail-main-image--carry' : ''}`}><ResponsiveImage src={image} alt={product.name} srcSet={buildImageSrcSet(image)} sizes="(max-width: 660px) 100vw, 660px" width={660} height={660} /><span className="detail-image-index">BD / {product.sku}</span></div>{productImages.length > 1 && <div className="detail-thumbnails">{productImages.map((src, index) => <button key={src} className={image === src ? 'active' : ''} type="button" onClick={() => setActiveImage(src)} aria-label={`View product image ${index + 1}`}><ResponsiveImage src={src} alt="" srcSet={buildImageSrcSet(src)} sizes="(max-width: 80px) 100vw, 80px" width={80} height={80} /></button>)}</div>}</div>
 			<div className="detail-info"><Eyebrow>{product.category.toUpperCase()} / OBJECT {product.sku.slice(-2)}</Eyebrow><h1>{product.name}</h1><div className="detail-rating"><span className="product-rating"><Icon name="star" size={15} /> {product.rating.toFixed(1)}</span><span>({product.reviews} field notes)</span></div><div className="detail-price">{formatPrice(product.price)} {product.compareAt && <><del>{formatPrice(product.compareAt)}</del><span className="detail-save">SAVE {Math.round((1 - product.price / product.compareAt) * 100)}%</span></>}</div><p className="detail-description">{product.description} Made to move with you, wherever the day leads.</p><div className="detail-stock"><span className={product.stock > 0 ? 'stock-dot' : 'stock-dot sold-out'} />{product.stock > 0 ? `${product.stock} READY TO GO` : 'CURRENTLY OUT OF STOCK'}</div><div className="detail-purchase"><div className="quantity-control"><button type="button" onClick={() => setQuantity(Math.max(1, quantity - 1))} aria-label="Decrease quantity"><Icon name="minus" size={16} /></button><span>{quantity}</span><button type="button" onClick={() => setQuantity(Math.min(product.stock || 1, quantity + 1))} aria-label="Increase quantity"><Icon name="plus" size={16} /></button></div><button type="button" className="button button-dark detail-add" disabled={product.stock === 0} onClick={() => addToCart(product.id, quantity)}>ADD TO BAG — {formatPrice(product.price * quantity)} <Icon name="arrow" size={17} /></button><button type="button" className={`detail-save-button ${saved ? 'is-saved' : ''}`} aria-label={saved ? 'Remove from saved items' : 'Save item'} onClick={() => toggleWishlist(product.id)}><Icon name="heart" size={19} /></button></div><button type="button" className="detail-buy-now" disabled={product.stock === 0 || buying} onClick={() => { void buyNow(); }}>{buying ? 'ADDING TO BAG…' : 'BUY NOW'} <Icon name="arrow" size={15} /></button>{buyNowError && <p className="form-error" role="alert">{buyNowError}</p>}<div className="detail-perks"><div><Icon name="truck" size={18} /><span><strong>FREE DELIVERY</strong><small>On orders over ₹2,999</small></span></div><div><Icon name="shield" size={18} /><span><strong>BUILT TO LAST</strong><small>Quality, without shortcuts</small></span></div><div><Icon name="box" size={18} /><span><strong>PACKED WITH CARE</strong><small>Ready for the long haul</small></span></div></div><div className="detail-description-block"><details open><summary>THE DETAILS <Icon name="chevron" size={17} /></summary><p>{product.description} Thoughtfully designed for real routines and a little more room for the good stuff.</p></details><details><summary>SHIPPING & RETURNS <Icon name="chevron" size={17} /></summary><p>Free delivery on orders over ₹2,999. Standard delivery takes 3–6 working days. Unused items may be returned within 14 days.</p></details></div></div>
 		</div>
 		{related.length > 0 && <section className="related-products"><SectionTitle eyebrow="COMPLETE THE SETUP" title="Good together." /><ProductGrid products={related} /></section>}
@@ -281,7 +298,7 @@ export function CartPage() {
 	return <main className="cart-page page-gutter">
 		<div className="breadcrumb"><Link to="/">HOME</Link><span>/</span><span>YOUR BAG</span></div>
 		<div className="cart-heading"><div><Eyebrow>THE GOOD STUFF</Eyebrow><h1>Your bag<span>.</span></h1></div><span>{lines.length.toString().padStart(2, '0')} ITEMS</span></div>
-		{lines.length ? <div className="cart-layout"><div className="cart-items"><div className="cart-list-header"><span>PRODUCT</span><span>QUANTITY</span><span>TOTAL</span></div>{lines.map(({ product, quantity }) => product && <article className="cart-line" key={product.id}><Link to={`/products/${product.id}`} className="cart-line-image"><img src={product.image} alt={product.name} /></Link><div className="cart-line-description"><span className="cart-line-category">{product.category} / {product.sku}</span><Link to={`/products/${product.id}`}>{product.name}</Link><span>{formatPrice(product.price)}</span><button type="button" onClick={() => removeFromCart(product.id)}><Icon name="trash" size={14} /> REMOVE</button></div><div className="quantity-control"><button type="button" aria-label="Decrease quantity" onClick={() => setQuantity(product.id, quantity - 1)}><Icon name="minus" size={15} /></button><span>{quantity}</span><button type="button" aria-label="Increase quantity" onClick={() => setQuantity(product.id, Math.min(product.stock || quantity + 1, quantity + 1))}><Icon name="plus" size={15} /></button></div><strong className="cart-line-total">{formatPrice(product.price * quantity)}</strong></article>)}<div className="cart-return"><Link to="/products">← KEEP EXPLORING</Link><span>GOOD GEAR. BETTER DAYS.</span></div></div><aside className="order-summary"><Eyebrow>YOUR ORDER</Eyebrow><h2>Summary</h2><div className="summary-row"><span>Subtotal</span><span>{formatPrice(subtotal)}</span></div><div className="summary-row"><span>Shipping</span><span>{shipping === 0 ? 'On us' : formatPrice(shipping)}</span></div><div className="summary-row"><span>Estimated tax</span><span>{formatPrice(tax)}</span></div><div className="summary-total"><span>TOTAL</span><strong>{formatPrice(total)}</strong></div><p className="summary-note">Taxes included where applicable. Shipping calculated at checkout.</p><Link to="/checkout" className="button button-dark summary-checkout">CHECK OUT <Icon name="arrow" size={17} /></Link><div className="summary-assurance"><Icon name="shield" size={16} /> SECURE CHECKOUT <span>·</span> DEMO PAYMENT</div></aside></div> : <div className="empty-state cart-empty"><span className="empty-icon"><Icon name="bag" size={26} /></span><h2>Nothing in your bag. Yet.</h2><p>Good gear is just a browse away.</p><Link to="/products" className="button button-dark">FIND YOUR KIT <Icon name="arrow" size={17} /></Link></div>}
+		{lines.length ? <div className="cart-layout"><div className="cart-items"><div className="cart-list-header"><span>PRODUCT</span><span>QUANTITY</span><span>TOTAL</span></div>{lines.map(({ product, quantity }) => product && <article className="cart-line" key={product.id}><Link to={`/products/${product.id}`} className="cart-line-image"><ResponsiveImage src={product.image} alt={product.name} srcSet={buildImageSrcSet(product.image)} sizes="(max-width: 60px) 100vw, 60px" width={60} height={60} /></Link><div className="cart-line-description"><span className="cart-line-category">{product.category} / {product.sku}</span><Link to={`/products/${product.id}`}>{product.name}</Link><span>{formatPrice(product.price)}</span><button type="button" onClick={() => removeFromCart(product.id)}><Icon name="trash" size={14} /> REMOVE</button></div><div className="quantity-control"><button type="button" aria-label="Decrease quantity" onClick={() => setQuantity(product.id, quantity - 1)}><Icon name="minus" size={15} /></button><span>{quantity}</span><button type="button" aria-label="Increase quantity" onClick={() => setQuantity(product.id, Math.min(product.stock || quantity + 1, quantity + 1))}><Icon name="plus" size={15} /></button></div><strong className="cart-line-total">{formatPrice(product.price * quantity)}</strong></article>)}<div className="cart-return"><Link to="/products">← KEEP EXPLORING</Link><span>GOOD GEAR. BETTER DAYS.</span></div></div><aside className="order-summary"><Eyebrow>YOUR ORDER</Eyebrow><h2>Summary</h2><div className="summary-row"><span>Subtotal</span><span>{formatPrice(subtotal)}</span></div><div className="summary-row"><span>Shipping</span><span>{shipping === 0 ? 'On us' : formatPrice(shipping)}</span></div><div className="summary-row"><span>Estimated tax</span><span>{formatPrice(tax)}</span></div><div className="summary-total"><span>TOTAL</span><strong>{formatPrice(total)}</strong></div><p className="summary-note">Taxes included where applicable. Shipping calculated at checkout.</p><Link to="/checkout" className="button button-dark summary-checkout">CHECK OUT <Icon name="arrow" size={17} /></Link><div className="summary-assurance"><Icon name="shield" size={16} /> SECURE CHECKOUT <span>·</span> DEMO PAYMENT</div></aside></div> : <div className="empty-state cart-empty"><span className="empty-icon"><Icon name="bag" size={26} /></span><h2>Nothing in your bag. Yet.</h2><p>Good gear is just a browse away.</p><Link to="/products" className="button button-dark">FIND YOUR KIT <Icon name="arrow" size={17} /></Link></div>}
 	</main>;
 }
 
@@ -291,38 +308,104 @@ export function WishlistPage() {
 	return <main className="saved-page page-gutter"><div className="breadcrumb"><Link to="/">HOME</Link><span>/</span><span>SAVED KIT</span></div><div className="catalog-heading"><div><Eyebrow>FOR LATER, OR FOR SOMEONE ELSE</Eyebrow><h1>Saved kit<span>.</span></h1><p>The good stuff you’ve had your eye on.</p></div><span className="catalog-count">{saved.length.toString().padStart(2, '0')} SAVED</span></div>{saved.length ? <ProductGrid products={saved} /> : <div className="empty-state"><span className="empty-icon"><Icon name="heart" size={26} /></span><h2>Keep a little shortlist.</h2><p>Tap the heart on anything that catches your eye.</p><Link to="/products" className="button button-dark">BROWSE THE KIT <Icon name="arrow" size={17} /></Link></div>}</main>;
 }
 
+function emptyAddress(user: User | null, address?: Address): AddressInput {
+	return {
+		label: address?.label ?? '',
+		name: address?.name ?? user?.name ?? '',
+		phone: address?.phone ?? user?.phone ?? '',
+		street: address?.street ?? '',
+		city: address?.city ?? '',
+		region: address?.region ?? '',
+		postalCode: address?.postalCode ?? '',
+		isPrimary: address?.isPrimary ?? false,
+	};
+}
+
 export function CheckoutPage() {
-	const { cart, products, user, placeOrder, notify } = useStore();
+	const { cart, products, user, addresses, refreshAddresses, createAddress, placeOrder, notify } = useStore();
 	const navigate = useNavigate();
 	const lines = cart.map((line) => ({ ...line, product: products.find((product) => product.id === line.productId) })).filter((line) => line.product);
 	const [payment, setPayment] = useState<'demo' | 'cod'>('demo');
 	const [submitting, setSubmitting] = useState(false);
 	const [error, setError] = useState('');
+	const [addressLoadError, setAddressLoadError] = useState('');
+	const [selectedAddressId, setSelectedAddressId] = useState('');
+	const initializedAddress = useRef(false);
+	const [checkoutAddress, setCheckoutAddress] = useState<AddressInput>(() => emptyAddress(user));
 	const [idempotencyKey, setIdempotencyKey] = useState(() => crypto.randomUUID());
 	const subtotal = lines.reduce((sum, line) => sum + line.product!.price * line.quantity, 0);
 	const shipping = subtotal >= 2999 || subtotal === 0 ? 0 : 99;
 	const tax = Math.round(subtotal * 0.05);
+	useEffect(() => {
+		if (!user) return;
+		let active = true;
+		void refreshAddresses().then((loadedAddresses) => {
+			if (!active || initializedAddress.current) return;
+			const primaryAddress = loadedAddresses.find((address) => address.isPrimary) ?? loadedAddresses[0];
+			if (primaryAddress) {
+				setSelectedAddressId(primaryAddress.id);
+				setCheckoutAddress(emptyAddress(user, primaryAddress));
+			} else {
+				setCheckoutAddress((current) => ({
+					...current,
+					name: current.name || user.name,
+					phone: current.phone || user.phone,
+				}));
+			}
+			initializedAddress.current = true;
+		}).catch((loadError: unknown) => {
+			if (active) setAddressLoadError(loadError instanceof Error ? loadError.message : 'Could not load your saved addresses.');
+		});
+		return () => { active = false; };
+	}, [user, refreshAddresses]);
 	if (!lines.length) return <main className="page-gutter checkout-empty"><div className="empty-state"><h2>Your bag is taking a breather.</h2><p>Add something to your kit before checking out.</p><Link to="/products" className="button button-dark">SHOP THE KIT <Icon name="arrow" size={17} /></Link></div></main>;
 	if (!user) return <main className="page-gutter checkout-empty"><div className="empty-state"><h2>Sign in to finish checking out.</h2><p>Your guest bag will be added to your account after you sign in.</p><Link to="/login" className="button button-dark">SIGN IN TO CONTINUE <Icon name="arrow" size={17} /></Link><Link to="/register" className="text-link">CREATE AN ACCOUNT</Link></div></main>;
+
+	function selectAddress(addressId: string) {
+		setSelectedAddressId(addressId);
+		if (!addressId) {
+			setCheckoutAddress(emptyAddress(user));
+			return;
+		}
+		const address = addresses.find((savedAddress) => savedAddress.id === addressId);
+		if (!address) return;
+		setCheckoutAddress(emptyAddress(user, address));
+	}
+
+	function changeCheckoutAddress(field: keyof Omit<AddressInput, 'isPrimary'>, value: string) {
+		if (selectedAddressId) setSelectedAddressId('');
+		setCheckoutAddress((current) => ({ ...current, [field]: value, isPrimary: false }));
+	}
 
 	async function submitOrder(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
 		if (submitting) return;
 		setSubmitting(true);
 		setError('');
-		const formData = new FormData(event.currentTarget);
 		try {
 			const order = await placeOrder({
-				phone: String(formData.get('phone')),
+				phone: checkoutAddress.phone,
 				payment,
 				address: {
-					street: String(formData.get('street')),
-					city: String(formData.get('city')),
-					region: String(formData.get('region')),
-					postalCode: String(formData.get('postalCode')),
+					street: checkoutAddress.street,
+					city: checkoutAddress.city,
+					region: checkoutAddress.region,
+					postalCode: checkoutAddress.postalCode,
 				},
 			}, idempotencyKey);
-			notify(payment === 'cod' ? 'Order placed — pay when it arrives.' : 'Demo order placed successfully.');
+			let addressSaveError = '';
+			if (!selectedAddressId) {
+				try {
+					await createAddress(checkoutAddress);
+				} catch (saveError) {
+					addressSaveError = saveError instanceof Error ? saveError.message : 'The address could not be saved.';
+				}
+			}
+			notify(addressSaveError
+				? `Order placed, but the address could not be saved: ${addressSaveError}`
+				: selectedAddressId
+					? payment === 'cod' ? 'Order placed — pay when it arrives.' : 'Demo order placed successfully.'
+					: 'Order placed and delivery address saved.');
 			navigate(`/order-confirmation/${order.id}`);
 			setIdempotencyKey(crypto.randomUUID());
 		} catch (submitError) {
@@ -332,7 +415,47 @@ export function CheckoutPage() {
 		}
 	}
 
-	return <main className="checkout-page page-gutter"><div className="breadcrumb"><Link to="/">HOME</Link><span>/</span><Link to="/cart">YOUR BAG</Link><span>/</span><span>CHECKOUT</span></div><div className="checkout-heading"><Eyebrow>ONE LAST THING</Eyebrow><h1>Let’s get it<br />to your door<span>.</span></h1><p>Demo checkout — no payment will be collected.</p></div>{error && <div className="form-error" role="alert">{error}</div>}<form className="checkout-layout" onSubmit={submitOrder}><div className="checkout-fields"><section className="checkout-section"><div className="checkout-section-heading"><span>01</span><div><h2>Your details</h2><p>Verified account details are used for this order.</p></div></div><div className="checkout-field-grid"><label>FULL NAME<input value={user.name} readOnly /></label><label>EMAIL ADDRESS<input type="email" value={user.email} readOnly /></label><label>PHONE NUMBER<input name="phone" type="tel" autoComplete="tel" defaultValue={user.phone} placeholder="+91 98765 43210" required /></label></div></section><section className="checkout-section"><div className="checkout-section-heading"><span>02</span><div><h2>Delivery address</h2><p>Where should we send your kit?</p></div></div><div className="checkout-field-grid"><label className="field-full">STREET ADDRESS<input name="street" autoComplete="street-address" placeholder="House number and street" required /></label><label>CITY<input name="city" autoComplete="address-level2" required /></label><label>STATE / REGION<input name="region" autoComplete="address-level1" required /></label><label>POSTAL CODE<input name="postalCode" autoComplete="postal-code" inputMode="numeric" required /></label></div></section><section className="checkout-section"><div className="checkout-section-heading"><span>03</span><div><h2>Payment</h2><p>Pick a demo payment option.</p></div></div><label className={`payment-option ${payment === 'demo' ? 'selected' : ''}`}><input type="radio" name="payment" value="demo" checked={payment === 'demo'} onChange={() => setPayment('demo')} /><span className="payment-radio" /><span><strong>Demo payment</strong><small>No payment details are collected or stored.</small></span><span className="payment-mark">DEMO</span></label><label className={`payment-option ${payment === 'cod' ? 'selected' : ''}`}><input type="radio" name="payment" value="cod" checked={payment === 'cod'} onChange={() => setPayment('cod')} /><span className="payment-radio" /><span><strong>Pay on delivery</strong><small>Payment collection is not enabled in this demo.</small></span><Icon name="box" size={19} /></label></section><label className="terms-check"><input type="checkbox" required /><span>I agree to the <Link to="/terms">terms of service</Link> and understand this is a demo order.</span></label></div><aside className="order-summary checkout-summary"><Eyebrow>YOUR KIT</Eyebrow><h2>Order summary <span>{lines.length}</span></h2><div className="checkout-products">{lines.map(({ product, quantity }) => product && <div className="checkout-product" key={product.id}><div className="checkout-product-image"><img src={product.image} alt="" /><span>{quantity}</span></div><span>{product.name}</span><strong>{formatPrice(product.price * quantity)}</strong></div>)}</div><div className="summary-row"><span>Subtotal</span><span>{formatPrice(subtotal)}</span></div><div className="summary-row"><span>Delivery</span><span>{shipping === 0 ? 'On us' : formatPrice(shipping)}</span></div><div className="summary-row"><span>Estimated tax</span><span>{formatPrice(tax)}</span></div><div className="summary-total"><span>TOTAL</span><strong>{formatPrice(subtotal + shipping + tax)}</strong></div><button className="button button-dark summary-checkout" type="submit" disabled={submitting}>{submitting ? 'PLACING ORDER…' : 'PLACE DEMO ORDER'} <Icon name="arrow" size={17} /></button><p className="demo-checkout-note"><Icon name="shield" size={15} /> NO REAL PAYMENT WILL BE TAKEN</p></aside></form></main>;
+	return (
+		<main className="checkout-page page-gutter">
+			<div className="breadcrumb"><Link to="/">HOME</Link><span>/</span><Link to="/cart">YOUR BAG</Link><span>/</span><span>CHECKOUT</span></div>
+			<div className="checkout-heading"><Eyebrow>ONE LAST THING</Eyebrow><h1>Let’s get it<br />to your door<span>.</span></h1><p>Demo checkout — no payment will be collected.</p></div>
+			{error && <div className="form-error" role="alert">{error}</div>}
+			<form className="checkout-layout" onSubmit={submitOrder}>
+				<div className="checkout-fields">
+					<section className="checkout-section">
+						<div className="checkout-section-heading"><span>01</span><div><h2>Your details</h2><p>Verified account details are used for this order.</p></div></div>
+						<div className="checkout-field-grid">
+							<label>FULL NAME<input value={user.name} readOnly /></label>
+							<label>EMAIL ADDRESS<input type="email" value={user.email} readOnly /></label>
+						</div>
+					</section>
+					<section className="checkout-section">
+						<div className="checkout-section-heading"><span>02</span><div><h2>Delivery address</h2><p>Where should we send your kit?</p></div></div>
+						{addressLoadError && <div className="form-error" role="alert">{addressLoadError}</div>}
+						{addresses.length > 0 && <label className="checkout-saved-address">SAVED ADDRESS<select value={selectedAddressId} onChange={(event) => selectAddress(event.target.value)}><option value="">Enter a new address</option>{addresses.map((address) => <option value={address.id} key={address.id}>{address.label}{address.isPrimary ? ' (Primary)' : ''} — {address.street}, {address.city}</option>)}</select></label>}
+						<p className="checkout-address-save-note">{selectedAddressId ? 'Selected saved address. Choose “Enter a new address” to add another.' : 'This address will be saved to your account after your order. Give it a label below.'}</p>
+						<div className="checkout-field-grid"><AddressFields value={checkoutAddress} onChange={changeCheckoutAddress} /></div>
+					</section>
+					<section className="checkout-section">
+						<div className="checkout-section-heading"><span>03</span><div><h2>Payment</h2><p>Pick a demo payment option.</p></div></div>
+						<label className={`payment-option ${payment === 'demo' ? 'selected' : ''}`}><input type="radio" name="payment" value="demo" checked={payment === 'demo'} onChange={() => setPayment('demo')} /><span className="payment-radio" /><span><strong>Demo payment</strong><small>No payment details are collected or stored.</small></span><span className="payment-mark">DEMO</span></label>
+						<label className={`payment-option ${payment === 'cod' ? 'selected' : ''}`}><input type="radio" name="payment" value="cod" checked={payment === 'cod'} onChange={() => setPayment('cod')} /><span className="payment-radio" /><span><strong>Pay on delivery</strong><small>Payment collection is not enabled in this demo.</small></span><Icon name="box" size={19} /></label>
+					</section>
+					<label className="terms-check"><input type="checkbox" required /><span>I agree to the <Link to="/terms">terms of service</Link> and understand this is a demo order.</span></label>
+				</div>
+				<aside className="order-summary checkout-summary">
+					<Eyebrow>YOUR KIT</Eyebrow><h2>Order summary <span>{lines.length}</span></h2>
+					<div className="checkout-products">{lines.map(({ product, quantity }) => product && <div className="checkout-product" key={product.id}><div className="checkout-product-image"><ResponsiveImage src={product.image} alt="" srcSet={buildImageSrcSet(product.image)} sizes="(max-width: 50px) 100vw, 50px" width={50} height={50} /><span>{quantity}</span></div><span>{product.name}</span><strong>{formatPrice(product.price * quantity)}</strong></div>)}</div>
+					<div className="summary-row"><span>Subtotal</span><span>{formatPrice(subtotal)}</span></div>
+					<div className="summary-row"><span>Delivery</span><span>{shipping === 0 ? 'On us' : formatPrice(shipping)}</span></div>
+					<div className="summary-row"><span>Estimated tax</span><span>{formatPrice(tax)}</span></div>
+					<div className="summary-total"><span>TOTAL</span><strong>{formatPrice(subtotal + shipping + tax)}</strong></div>
+					<button className="button button-dark summary-checkout" type="submit" disabled={submitting}>{submitting ? 'PLACING ORDER…' : 'PLACE DEMO ORDER'} <Icon name="arrow" size={17} /></button>
+					<p className="demo-checkout-note"><Icon name="shield" size={15} /> NO REAL PAYMENT WILL BE TAKEN</p>
+				</aside>
+			</form>
+		</main>
+	);
 }
 
 export function OrderConfirmationPage() {
@@ -473,9 +596,149 @@ export function AuthPage({ mode = 'login' }: { mode?: 'login' | 'register' | 'ad
 }
 
 export function AccountPage() {
-	const { user, orders, signOut, notify } = useStore();
+	const {
+		user,
+		orders,
+		addresses,
+		signOut,
+		notify,
+		updateProfile,
+		requestEmailChange,
+		verifyEmailChange,
+		refreshAddresses,
+		createAddress,
+		updateAddress,
+		setPrimaryAddress: makePrimaryAddress,
+		deleteAddress,
+	} = useStore();
 	const navigate = useNavigate();
+	const [profileEditing, setProfileEditing] = useState(false);
+	const [profileBusy, setProfileBusy] = useState(false);
+	const [profileError, setProfileError] = useState('');
+	const [emailStep, setEmailStep] = useState<'view' | 'request' | 'verify'>('view');
+	const [emailDraft, setEmailDraft] = useState(user?.email ?? '');
+	const [pendingEmail, setPendingEmail] = useState('');
+	const [emailBusy, setEmailBusy] = useState(false);
+	const [emailError, setEmailError] = useState('');
+	const [addressFormOpen, setAddressFormOpen] = useState(false);
+	const [editingAddressId, setEditingAddressId] = useState<string | null>(null);
+	const [addressBusy, setAddressBusy] = useState(false);
+	const [addressError, setAddressError] = useState('');
+	const [addressDraft, setAddressDraft] = useState<AddressInput>(() => emptyAddress(user));
+
+	useEffect(() => {
+		if (!user) return;
+		let active = true;
+		void refreshAddresses().catch((error: unknown) => {
+			if (active) setAddressError(error instanceof Error ? error.message : 'Could not load your saved addresses.');
+		});
+		return () => { active = false; };
+	}, [user, refreshAddresses]);
+
 	if (!user) return <main className="page-gutter account-signin"><div className="empty-state"><h2>Your kit, all in one place.</h2><p>Sign in to see your orders and saved details.</p><Link to="/login" className="button button-dark">SIGN IN <Icon name="arrow" size={16} /></Link></div></main>;
+
+	const editingAddress = addresses.find((address) => address.id === editingAddressId);
+
+	function openAddressForm(address?: Address) {
+		setEditingAddressId(address?.id ?? null);
+		setAddressDraft(emptyAddress(user, address));
+		setAddressFormOpen(true);
+		setAddressError('');
+	}
+
+	async function saveProfile(event: FormEvent<HTMLFormElement>) {
+		event.preventDefault();
+		setProfileBusy(true);
+		setProfileError('');
+		const formData = new FormData(event.currentTarget);
+		try {
+			await updateProfile({
+				name: String(formData.get('name')),
+				phone: String(formData.get('phone')),
+			});
+			setProfileEditing(false);
+			notify('Your details have been updated.');
+		} catch (error) {
+			setProfileError(error instanceof Error ? error.message : 'Could not update your details.');
+		} finally {
+			setProfileBusy(false);
+		}
+	}
+
+	async function submitEmailChange(event: FormEvent<HTMLFormElement>) {
+		event.preventDefault();
+		setEmailBusy(true);
+		setEmailError('');
+		try {
+			const email = emailDraft.trim();
+			await requestEmailChange(email);
+			setPendingEmail(email);
+			setEmailStep('verify');
+		} catch (error) {
+			setEmailError(error instanceof Error ? error.message : 'Could not send a verification code.');
+		} finally {
+			setEmailBusy(false);
+		}
+	}
+
+	async function verifyChangedEmail(event: FormEvent<HTMLFormElement>) {
+		event.preventDefault();
+		setEmailBusy(true);
+		setEmailError('');
+		const formData = new FormData(event.currentTarget);
+		try {
+			await verifyEmailChange(pendingEmail, String(formData.get('code')));
+			setEmailDraft(pendingEmail);
+			setEmailStep('view');
+			notify('Your email address has been verified and updated.');
+		} catch (error) {
+			setEmailError(error instanceof Error ? error.message : 'Could not verify your email address.');
+		} finally {
+			setEmailBusy(false);
+		}
+	}
+
+	async function saveAddress(event: FormEvent<HTMLFormElement>) {
+		event.preventDefault();
+		setAddressBusy(true);
+		setAddressError('');
+		try {
+			if (editingAddressId) await updateAddress(editingAddressId, addressDraft);
+			else await createAddress(addressDraft);
+			setAddressFormOpen(false);
+			setEditingAddressId(null);
+			notify(editingAddressId ? 'Your address has been updated.' : 'Address saved to your account.');
+		} catch (error) {
+			setAddressError(error instanceof Error ? error.message : 'Could not save your address.');
+		} finally {
+			setAddressBusy(false);
+		}
+	}
+
+	async function makeAddressPrimary(address: Address) {
+		setAddressError('');
+		try {
+			await makePrimaryAddress(address.id);
+			notify(`${address.label} is now your primary address.`);
+		} catch (error) {
+			setAddressError(error instanceof Error ? error.message : 'Could not change your primary address.');
+		}
+	}
+
+	async function removeAddress(address: Address) {
+		setAddressError('');
+		try {
+			await deleteAddress(address.id);
+			if (editingAddressId === address.id) {
+				setAddressFormOpen(false);
+				setEditingAddressId(null);
+			}
+			notify('Address removed from your account.');
+		} catch (error) {
+			setAddressError(error instanceof Error ? error.message : 'Could not remove your address.');
+		}
+	}
+
 	async function handleSignOut() {
 		try {
 			await signOut();
@@ -485,14 +748,101 @@ export function AccountPage() {
 			notify(error instanceof Error ? error.message : 'Could not sign out securely.');
 		}
 	}
-	return <main className="account-page page-gutter"><div className="breadcrumb"><Link to="/">HOME</Link><span>/</span><span>YOUR ACCOUNT</span></div><div className="account-welcome"><div><Eyebrow>GOOD TO HAVE YOU HERE</Eyebrow><h1>Hey, {user.name.split(' ')[0]}<span>.</span></h1><p>Your details, orders, and the kit you saved.</p></div><button className="text-button" type="button" onClick={() => { void handleSignOut(); }}>SIGN OUT <Icon name="arrow" size={15} /></button></div><div className="account-grid"><section className="account-card"><div className="account-card-heading"><Icon name="user" size={19} /><h2>Your details</h2></div><span className="account-detail-label">NAME</span><p>{user.name}</p><span className="account-detail-label">EMAIL</span><p>{user.email}</p><span className="account-detail-label">PHONE</span><p>{user.phone || 'Add a number at checkout'}</p><button className="account-edit-button" type="button" onClick={() => notify('Profile editing will be available in the connected app.')}>EDIT DETAILS <Icon name="arrow" size={14} /></button></section><section className="account-card account-orders"><div className="account-card-heading"><Icon name="box" size={19} /><h2>Your orders</h2><span>{orders.length.toString().padStart(2, '0')}</span></div>{orders.length ? <div className="account-order-list">{orders.map((order) => <div className="account-order" key={order.id}><div><strong>{order.number}</strong><span>{new Date(order.createdAt).toLocaleDateString('en-IN', { dateStyle: 'medium' })} · {order.items.length} items</span></div><div><strong>{formatPrice(order.total)}</strong><span className="order-status">{order.status}</span></div><Link to={`/orders/${order.id}/invoice`} aria-label={`View invoice for ${order.number}`}><Icon name="arrow" size={16} /></Link></div>)}</div> : <div className="account-no-orders"><p>No orders yet. Your next favourite is out there.</p><Link to="/products" className="text-link">FIND YOUR KIT <Icon name="arrow" size={15} /></Link></div>}</section><section className="account-card account-saved"><div className="account-card-heading"><Icon name="heart" size={19} /><h2>Saved kit</h2></div><p>Keep a shortlist of things you like.</p><Link to="/wishlist" className="account-edit-button">SEE SAVED ITEMS <Icon name="arrow" size={14} /></Link></section></div></main>;
+	return (
+		<main className="account-page page-gutter">
+			<div className="breadcrumb"><Link to="/">HOME</Link><span>/</span><span>YOUR ACCOUNT</span></div>
+			<div className="account-welcome">
+				<div><Eyebrow>GOOD TO HAVE YOU HERE</Eyebrow><h1>Hey, {user.name.split(' ')[0]}<span>.</span></h1><p>Your details, orders, and the kit you saved.</p></div>
+				<button className="text-button" type="button" onClick={() => { void handleSignOut(); }}>SIGN OUT <Icon name="arrow" size={15} /></button>
+			</div>
+			<div className="account-grid">
+				<section className="account-card">
+					<div className="account-card-heading"><Icon name="user" size={19} /><h2>Your details</h2></div>
+					{profileEditing ? (
+						<form className="account-form" onSubmit={(event) => { void saveProfile(event); }}>
+							{profileError && <div className="form-error" role="alert">{profileError}</div>}
+							<label>YOUR NAME<input name="name" autoComplete="name" minLength={2} maxLength={100} defaultValue={user.name} required /></label>
+							<label>PHONE NUMBER<input name="phone" type="tel" autoComplete="tel" minLength={7} maxLength={24} defaultValue={user.phone} required /></label>
+							<div className="account-form-actions">
+								<button className="button button-dark" type="submit" disabled={profileBusy}>{profileBusy ? 'SAVING…' : 'SAVE DETAILS'}</button>
+								<button className="text-button" type="button" onClick={() => { setProfileEditing(false); setProfileError(''); }}>CANCEL</button>
+							</div>
+						</form>
+					) : (
+						<>
+							<span className="account-detail-label">NAME</span><p>{user.name}</p>
+							<span className="account-detail-label">PHONE</span><p>{user.phone || 'Add a phone number'}</p>
+							<button className="account-edit-button" type="button" onClick={() => setProfileEditing(true)}>EDIT NAME & PHONE <Icon name="arrow" size={14} /></button>
+						</>
+					)}
+					<div className="account-email-section">
+						<span className="account-detail-label">EMAIL</span><p>{user.email}</p>
+						{emailStep === 'view' ? (
+							<button className="account-edit-button" type="button" onClick={() => { setEmailDraft(user.email); setEmailError(''); setEmailStep('request'); }}>CHANGE EMAIL <Icon name="arrow" size={14} /></button>
+						) : emailStep === 'request' ? (
+							<form className="account-form" onSubmit={(event) => { void submitEmailChange(event); }}>
+								{emailError && <div className="form-error" role="alert">{emailError}</div>}
+								<label>NEW EMAIL ADDRESS<input type="email" autoComplete="email" value={emailDraft} onChange={(event) => setEmailDraft(event.target.value)} required /></label>
+								<p className="account-form-note">We’ll send a one-time code to the new address. Your current email stays active until you verify it.</p>
+								<div className="account-form-actions">
+									<button className="button button-dark" type="submit" disabled={emailBusy}>{emailBusy ? 'SENDING…' : 'SEND VERIFICATION CODE'}</button>
+									<button className="text-button" type="button" onClick={() => { setEmailStep('view'); setEmailError(''); }}>CANCEL</button>
+								</div>
+							</form>
+						) : (
+							<form className="account-form" onSubmit={(event) => { void verifyChangedEmail(event); }}>
+								{emailError && <div className="form-error" role="alert">{emailError}</div>}
+								<p className="account-form-note">Enter the 6-digit code sent to <strong>{pendingEmail}</strong>. It expires in 5 minutes.</p>
+								<label>VERIFICATION CODE<input name="code" inputMode="numeric" autoComplete="one-time-code" minLength={6} maxLength={6} pattern="[0-9]{6}" required /></label>
+								<div className="account-form-actions">
+									<button className="button button-dark" type="submit" disabled={emailBusy}>{emailBusy ? 'VERIFYING…' : 'VERIFY NEW EMAIL'}</button>
+									<button className="text-button" type="button" onClick={() => { setEmailStep('request'); setEmailError(''); }}>CHANGE ADDRESS</button>
+								</div>
+							</form>
+						)}
+					</div>
+				</section>
+				<section className="account-card account-orders">
+					<div className="account-card-heading"><Icon name="box" size={19} /><h2>Your orders</h2><span>{orders.length.toString().padStart(2, '0')}</span></div>
+					{orders.length ? <div className="account-order-list">{orders.map((order) => <div className="account-order" key={order.id}><div><strong>{order.number}</strong><span>{new Date(order.createdAt).toLocaleDateString('en-IN', { dateStyle: 'medium' })} · {order.items.length} items</span></div><div><strong>{formatPrice(order.total)}</strong><span className={`order-status order-status--${order.status.toLowerCase()}`}>{order.status}</span></div><Link to={`/orders/${order.id}/invoice`} aria-label={`View invoice for ${order.number}`}><Icon name="arrow" size={16} /></Link></div>)}</div> : <div className="account-no-orders"><p>No orders yet. Your next favourite is out there.</p><Link to="/products" className="text-link">FIND YOUR KIT <Icon name="arrow" size={15} /></Link></div>}
+				</section>
+				<section className="account-card account-addresses">
+					<div className="account-card-heading"><Icon name="truck" size={19} /><h2>Your addresses</h2><span>{addresses.length.toString().padStart(2, '0')}</span></div>
+					<p className="account-address-intro">Save delivery addresses so they’re easy to find and update.</p>
+					{addressError && <div className="form-error" role="alert">{addressError}</div>}
+					{addresses.length ? <div className="account-address-list">{addresses.map((address) => (
+						<article className="account-address" key={address.id}>
+							<div className="account-address-heading"><strong>{address.label}{address.isPrimary && <span className="primary-address-badge">PRIMARY</span>}</strong><span>{address.name} · {address.phone}</span></div>
+							<p>{address.street}<br />{address.city}, {address.region} {address.postalCode}</p>
+							<div className="account-address-actions">
+								<button className="account-edit-button" type="button" onClick={() => openAddressForm(address)}>EDIT <Icon name="arrow" size={14} /></button>
+								{!address.isPrimary && <button className="account-edit-button" type="button" onClick={() => { void makeAddressPrimary(address); }}>MAKE PRIMARY</button>}
+								<button className="account-edit-button account-delete-button" type="button" onClick={() => { void removeAddress(address); }}>REMOVE</button>
+							</div>
+						</article>
+					))}</div> : <p className="account-address-empty">No saved addresses yet.</p>}
+					{addressFormOpen ? (
+						<form key={editingAddressId ?? 'new-address'} className="account-form account-address-form" onSubmit={(event) => { void saveAddress(event); }}>
+							<h3>{editingAddress ? 'Edit address' : 'Add an address'}</h3>
+							<AddressFields value={addressDraft} onChange={(field, value) => setAddressDraft((current) => ({ ...current, [field]: value }))} />
+							<div className="account-form-actions">
+								<button className="button button-dark" type="submit" disabled={addressBusy}>{addressBusy ? 'SAVING…' : editingAddress ? 'SAVE ADDRESS' : 'ADD ADDRESS'}</button>
+								<button className="text-button" type="button" onClick={() => { setAddressFormOpen(false); setEditingAddressId(null); setAddressError(''); }}>CANCEL</button>
+							</div>
+						</form>
+					) : <button className="account-edit-button" type="button" onClick={() => openAddressForm()}>ADD ADDRESS <Icon name="plus" size={14} /></button>}
+				</section>
+				<section className="account-card account-saved"><div className="account-card-heading"><Icon name="heart" size={19} /><h2>Saved kit</h2></div><p>Keep a shortlist of things you like.</p><Link to="/wishlist" className="account-edit-button">SEE SAVED ITEMS <Icon name="arrow" size={14} /></Link></section>
+			</div>
+		</main>
+	);
 }
 
 export function ContentPage({ type }: { type: 'about' | 'contact' | 'privacy' | 'terms' }) {
 	const isContact = type === 'contact';
 	const title = type === 'about' ? 'The everyday deserves better.' : isContact ? 'We’re all ears.' : type === 'privacy' ? 'Privacy, plainly.' : 'The fine print.';
 	const { notify } = useStore();
-	return <main className={`content-page page-gutter content-page--${type}`}><div className="breadcrumb"><Link to="/">HOME</Link><span>/</span><span>{type.toUpperCase()}</span></div><div className="content-page-heading"><Eyebrow>{isContact ? 'SAY HELLO / WE’RE REAL PEOPLE' : 'BULLDOZED SUPPLY CO.'}</Eyebrow><h1>{title}</h1><p>{isContact ? 'Questions about your kit, an order, or just want to say hey? We’re listening.' : 'Thoughtful essentials for long days, early starts, and everything in between.'}</p></div>{isContact ? <div className="contact-layout"><div className="contact-details"><span>EMAIL</span><a href="mailto:hello@bulldozed.com">hello@bulldozed.com</a><span>RESPONSE TIME</span><p>Usually within one working day.</p><span>THE SHORT VERSION</span><p>We're a small team and we read every message. No bots, no runaround.</p></div><form className="contact-form" onSubmit={(event) => { event.preventDefault(); event.currentTarget.reset(); notify('Thanks for reaching out. We’ll be in touch soon.'); }}><label>YOUR NAME<input name="name" autoComplete="name" required /></label><label>EMAIL ADDRESS<input name="email" type="email" autoComplete="email" required /></label><label>WHAT’S ON YOUR MIND?<textarea name="message" rows={5} required /></label><button className="button button-dark" type="submit">SEND YOUR NOTE <Icon name="arrow" size={17} /></button><p>This is a frontend demo; the message won’t be sent to a support inbox.</p></form></div> : <div className="content-body"><p>Bulldozed started with a simple idea: everyday essentials can do a little more. We make considered, practical goods for people who are out there, putting in the hours, and getting on with it.</p><h2>Made with intent.</h2><p>Every product in the lineup is designed around the way real days work. Easy to reach, easy to carry, and made to be part of the routine — not another thing to think about.</p><h2>No unnecessary extras.</h2><p>We value honest product information, straightforward service, and gear that earns its place. If you have a question, you can reach a real person at <a href="mailto:hello@bulldozed.com">hello@bulldozed.com</a>.</p><div className="content-callout"><span>GOOD GEAR.</span><strong>BETTER DAYS.</strong></div><p className="policy-note">This frontend demonstration does not collect or transmit personal data. Account details and cart content are stored locally in your browser.</p></div>}</main>;
+	return <main className={`content-page page-gutter content-page--${type}`}><div className="breadcrumb"><Link to="/">HOME</Link><span>/</span><span>{type.toUpperCase()}</span></div><div className="content-page-heading"><Eyebrow>{isContact ? 'SAY HELLO / WE’RE REAL PEOPLE' : 'BULLDOZED SUPPLY CO.'}</Eyebrow><h1>{title}</h1><p>{isContact ? 'Questions about your kit, an order, or just want to say hey? We’re listening.' : 'Thoughtful essentials for long days, early starts, and everything in between.'}</p></div>{isContact ? <div className="contact-layout"><div className="contact-details"><span>EMAIL</span><a href="mailto:hello@bulldozed.com">hello@bulldozed.com</a><span>RESPONSE TIME</span><p>Usually within one working day.</p><span>THE SHORT VERSION</span><p>We're a small team and we read every message. No bots, no runaround.</p></div><form className="contact-form" onSubmit={(event) => { event.preventDefault(); event.currentTarget.reset(); notify('Thanks for reaching out. We’ll be in touch soon.'); }}><label>YOUR NAME<input name="name" autoComplete="name" required /></label><label>EMAIL ADDRESS<input name="email" type="email" autoComplete="email" required /></label><label>WHAT’S ON YOUR MIND?<textarea name="message" rows={5} required /></label><button className="button button-dark" type="submit">SEND YOUR NOTE <Icon name="arrow" size={17} /></button><p>This is a frontend demo; the message won’t be sent to a support inbox.</p></form></div> : <div className="content-body"><p>Bulldozed started with a simple idea: everyday essentials can do a little more. We make considered, practical goods for people who are out there, putting in the hours, and getting on with it.</p><h2>Made with intent.</h2><p>Every product in the lineup is designed around the way real days work. Easy to reach, easy to carry, and made to be part of the routine — not another thing to think about.</p><h2>No unnecessary extras.</h2><p>We value honest product information, straightforward service, and gear that earns its place. If you have a question, you can reach a real person at <a href="mailto:hello@bulldozed.com">hello@bulldozed.com</a>.</p><div className="content-callout"><span>GOOD GEAR.</span><strong>BETTER DAYS.</strong></div><p className="policy-note">This frontend demonstration stores account details, saved addresses, and orders through its secure store API; it does not collect or process payment details.</p></div>}</main>;
 }
 
 export function NotFoundPage() {

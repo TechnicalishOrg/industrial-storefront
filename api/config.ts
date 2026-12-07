@@ -1,4 +1,6 @@
 import 'dotenv/config';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 function required(name: string, minimumLength = 1): string {
 	const value = process.env[name]?.trim();
@@ -48,6 +50,15 @@ export const config = {
 	smtpUser: process.env.SMTP_USER?.trim() ?? '',
 	smtpPassword: process.env.SMTP_PASSWORD ?? '',
 	smtpFrom: process.env.SMTP_FROM?.trim() || 'Bulldozed <no-reply@bulldozed.local>',
+	productImageDirectory: resolve(
+		process.env.PRODUCT_IMAGE_DIRECTORY?.trim() || fileURLToPath(new URL('../data/product-images', import.meta.url)),
+	),
+	publicDirectory: resolve(
+		process.env.PUBLIC_DIRECTORY?.trim() || fileURLToPath(new URL('../public', import.meta.url)),
+	),
+	assetVariantDirectory: resolve(
+		process.env.ASSET_VARIANT_DIRECTORY?.trim() || fileURLToPath(new URL('../data/asset-variants', import.meta.url)),
+	),
 	cookieName: process.env.NODE_ENV === 'production' ? '__Host-bulldozed.sid' : 'bd.sid',
 	cookieSecure: process.env.NODE_ENV === 'production',
 } as const;

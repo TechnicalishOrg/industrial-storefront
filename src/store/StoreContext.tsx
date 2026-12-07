@@ -31,13 +31,80 @@ export type Order = {
 	address: { street: string; city: string; region: string; postalCode: string };
 };
 
+export type Address = {
+	id: string;
+	label: string;
+	name: string;
+	phone: string;
+	street: string;
+	city: string;
+	region: string;
+	postalCode: string;
+	isPrimary: boolean;
+};
+
+export type AddressInput = Omit<Address, 'id'>;
+
 export type Customer = {
 	id: string;
 	name: string;
 	email: string;
 	phone: string;
+	emailVerified: boolean;
 	joined: string;
 	orders: number;
+};
+
+export type CustomerDetails = {
+	customer: Omit<Customer, 'orders'>;
+	orders: Order[];
+	page: number;
+	limit: number;
+	totalOrders: number;
+};
+
+export type AdminOrderFilters = {
+	page: number;
+	limit: 30 | 50 | 100;
+	search?: string;
+	status?: string;
+	from?: string;
+	to?: string;
+};
+
+export type AdminOrderPage = {
+	orders: Order[];
+	page: number;
+	limit: number;
+	total: number;
+	totalPages: number;
+};
+
+export type StoreCollection = {
+	id: string;
+	name: string;
+	productCount: number;
+};
+
+export type InventoryMutation = {
+	id: string;
+	action: 'product.create' | 'product.update' | 'product.archive' | 'product.sale';
+	productId: string;
+	productName: string;
+	createdAt: string;
+	actor: { name: string; email: string };
+	before: { name: string; sku: string; price: number; stock: number; active: boolean } | null;
+	after: { name: string; sku: string; price: number; stock: number; active: boolean } | null;
+};
+
+export type ProductImage = {
+	id: string;
+	url: string;
+	originalName: string;
+	mimeType: string;
+	size: number;
+	createdAt: string;
+	productCount: number;
 };
 
 type CheckoutDetails = {
@@ -52,8 +119,19 @@ type StoreContextValue = {
 	wishlist: string[];
 	user: User | null;
 	orders: Order[];
+	addresses: Address[];
 	customers: Customer[];
-	adminOverview: { products: number; customers: number; orders: number; revenue: number; statuses: Record<string, number> } | null;
+	collections: StoreCollection[];
+	inventoryMutations: InventoryMutation[];
+	productImages: ProductImage[];
+	adminOverview: {
+		products: number;
+		customers: number;
+		orders: number;
+		revenue: number;
+		statuses: Record<string, number>;
+		revenueSeries: { period: string; label: string; revenue: number; orders: number }[];
+	} | null;
 	toast: string;
 	apiError: string;
 	loading: boolean;
@@ -68,13 +146,31 @@ type StoreContextValue = {
 	verifyRegistrationCode: (email: string, code: string) => Promise<User>;
 	requestPasswordReset: (email: string) => Promise<void>;
 	resetPassword: (email: string, code: string, password: string) => Promise<void>;
+	updateProfile: (details: { name: string; phone: string }) => Promise<User>;
+	requestEmailChange: (email: string) => Promise<void>;
+	verifyEmailChange: (email: string, code: string) => Promise<User>;
+	refreshAddresses: () => Promise<Address[]>;
+	createAddress: (address: AddressInput) => Promise<Address>;
+	updateAddress: (addressId: string, address: AddressInput) => Promise<Address>;
+	setPrimaryAddress: (addressId: string) => Promise<Address>;
+	deleteAddress: (addressId: string) => Promise<void>;
 	signOut: () => Promise<void>;
 	placeOrder: (details: CheckoutDetails, idempotencyKey: string) => Promise<Order>;
 	notify: (message: string) => void;
 	refreshProducts: () => Promise<void>;
 	refreshOrders: () => Promise<void>;
+	getAdminOrders: (filters: AdminOrderFilters) => Promise<AdminOrderPage>;
 	refreshCustomers: () => Promise<void>;
+	getCustomerDetails: (customerId: string, page?: number) => Promise<CustomerDetails>;
+	refreshCollections: () => Promise<void>;
+	createCollection: (name: string) => Promise<void>;
+	deleteCollection: (collectionId: string) => Promise<void>;
+	refreshInventoryMutations: () => Promise<void>;
+	refreshProductImages: () => Promise<void>;
+	uploadProductImage: (file: File, displayName?: string) => Promise<ProductImage>;
+	deleteProductImage: (imageId: string) => Promise<void>;
 	updateOrderStatus: (orderId: string, status: string) => Promise<void>;
+	updateOrderStatuses: (orderIds: string[], status: string) => Promise<void>;
 	addProduct: (product: Product) => Promise<void>;
 	updateProduct: (product: Product) => Promise<void>;
 	deleteProduct: (productId: string) => Promise<void>;
@@ -115,7 +211,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 	const initialGuestWishlist = useRef(wishlist);
 	const [user, setUser] = useState<User | null>(null);
 	const [orders, setOrders] = useState<Order[]>([]);
+	const [addresses, setAddresses] = useState<Address[]>([]);
 	const [customers, setCustomers] = useState<Customer[]>([]);
+	const [collections, setCollections] = useState<StoreCollection[]>([]);
+	const [inventoryMutations, setInventoryMutations] = useState<InventoryMutation[]>([]);
+	const [productImages, setProductImages] = useState<ProductImage[]>([]);
 	const [adminOverview, setAdminOverview] = useState<StoreContextValue['adminOverview']>(null);
 	const [toast, setToast] = useState('');
 	const [apiError, setApiError] = useState('');
@@ -139,6 +239,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 		setOrders(result.orders);
 	}, [user]);
 
+	const getAdminOrders = useCallback(async (filters: AdminOrderFilters) => {
+		const params = new URLSearchParams({
+			page: String(filters.page),
+			limit: String(filters.limit),
+		});
+		if (filters.search) params.set('search', filters.search);
+		if (filters.status) params.set('status', filters.status);
+		if (filters.from) params.set('from', filters.from);
+		if (filters.to) params.set('to', filters.to);
+		return apiRequest<AdminOrderPage>(`/admin/orders?${params.toString()}`);
+	}, []);
+
 	const refreshCustomers = useCallback(async () => {
 		if (user?.role !== 'admin') {
 			setCustomers([]);
@@ -146,6 +258,46 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 		}
 		const result = await apiRequest<{ customers: Customer[] }>('/admin/customers?limit=100');
 		setCustomers(result.customers);
+	}, [user]);
+
+	const getCustomerDetails = useCallback(async (customerId: string, page = 1) => (
+		apiRequest<CustomerDetails>(`/admin/customers/${encodeURIComponent(customerId)}?page=${page}&limit=50`)
+	), []);
+
+	const refreshCollections = useCallback(async () => {
+		const result = await apiRequest<{ collections: StoreCollection[] }>('/collections');
+		setCollections(result.collections);
+	}, []);
+
+	const createCollection = useCallback(async (name: string) => {
+		const result = await apiRequest<{ collection: StoreCollection }>('/admin/collections', {
+			method: 'POST',
+			body: { name },
+		});
+		setCollections((current) => [...current, result.collection].sort((a, b) => a.name.localeCompare(b.name)));
+	}, []);
+
+	const deleteCollection = useCallback(async (collectionId: string) => {
+		await apiRequest(`/admin/collections/${encodeURIComponent(collectionId)}`, { method: 'DELETE' });
+		setCollections((current) => current.filter((collection) => collection.id !== collectionId));
+	}, []);
+
+	const refreshInventoryMutations = useCallback(async () => {
+		if (user?.role !== 'admin') {
+			setInventoryMutations([]);
+			return;
+		}
+		const result = await apiRequest<{ mutations: InventoryMutation[] }>('/admin/products/mutations');
+		setInventoryMutations(result.mutations);
+	}, [user]);
+
+	const refreshProductImages = useCallback(async () => {
+		if (user?.role !== 'admin') {
+			setProductImages([]);
+			return;
+		}
+		const result = await apiRequest<{ images: ProductImage[] }>('/admin/products/images');
+		setProductImages(result.images);
 	}, [user]);
 
 	const loadAuthenticatedData = useCallback(async (nextUser: User, guestCart: CartLine[], guestWishlist: string[]) => {
@@ -187,15 +339,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 		setWishlist(nextWishlist);
 		setOrders(ordersResult.orders);
 		if (nextUser.role === 'admin') {
-			const [overview, customerResult] = await Promise.all([
+			const [overview, customerResult, mutationResult, imageResult] = await Promise.all([
 				apiRequest<NonNullable<StoreContextValue['adminOverview']>>('/admin/overview'),
 				apiRequest<{ customers: Customer[] }>('/admin/customers?limit=100'),
+				apiRequest<{ mutations: InventoryMutation[] }>('/admin/products/mutations'),
+				apiRequest<{ images: ProductImage[] }>('/admin/products/images'),
 			]);
 			setAdminOverview(overview);
 			setCustomers(customerResult.customers);
+			setInventoryMutations(mutationResult.mutations);
+			setProductImages(imageResult.images);
 		} else {
 			setAdminOverview(null);
 			setCustomers([]);
+			setInventoryMutations([]);
+			setProductImages([]);
 		}
 	}, [notify]);
 
@@ -205,12 +363,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 		let active = true;
 		void (async () => {
 			try {
-				const [catalog, session] = await Promise.all([
+				const [catalog, collectionResult, session] = await Promise.all([
 					apiRequest<{ products: Product[] }>('/products?limit=60'),
+					apiRequest<{ collections: StoreCollection[] }>('/collections'),
 					apiRequest<{ user: User | null }>('/auth/me'),
 				]);
 				if (!active) return;
 				setProducts(catalog.products);
+				setCollections(collectionResult.collections);
 				if (session.user) {
 					await loadAuthenticatedData(session.user, initialGuestCart.current, initialGuestWishlist.current);
 				}
@@ -230,7 +390,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 			setCart(readGuestState('bulldozed-guest-cart', [], isCart));
 			setWishlist(readGuestState('bulldozed-guest-wishlist', [], isWishlist));
 			setOrders([]);
+			setAddresses([]);
 			setCustomers([]);
+			setInventoryMutations([]);
+			setProductImages([]);
 			setAdminOverview(null);
 			notify('Your session expired. Sign in again to see account details.');
 		}
@@ -393,6 +556,83 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 		});
 	}, []);
 
+	const updateProfile = useCallback(async (details: { name: string; phone: string }) => {
+		const result = await apiRequest<{ user: User }>('/auth/profile', {
+			method: 'PUT',
+			body: details,
+		});
+		setUser(result.user);
+		return result.user;
+	}, []);
+
+	const requestEmailChange = useCallback(async (email: string) => {
+		await apiRequest('/auth/change-email', { method: 'POST', body: { email } });
+	}, []);
+
+	const verifyEmailChange = useCallback(async (email: string, code: string) => {
+		const result = await apiRequest<{ user: User }>('/auth/verify-email-change', {
+			method: 'POST',
+			body: { email, code },
+		});
+		setUser(result.user);
+		return result.user;
+	}, []);
+
+	const refreshAddresses = useCallback(async () => {
+		if (!user) {
+			setAddresses([]);
+			return [];
+		}
+		const result = await apiRequest<{ addresses: Address[] }>('/addresses');
+		setAddresses(result.addresses);
+		return result.addresses;
+	}, [user]);
+
+	const createAddress = useCallback(async (address: AddressInput) => {
+		const result = await apiRequest<{ address: Address }>('/addresses', {
+			method: 'POST',
+			body: address,
+		});
+		setAddresses((current) => [
+			result.address,
+			...current.filter((item) => item.id !== result.address.id).map((item) => result.address.isPrimary ? { ...item, isPrimary: false } : item),
+		]);
+		return result.address;
+	}, []);
+
+	const updateAddress = useCallback(async (addressId: string, address: AddressInput) => {
+		const result = await apiRequest<{ address: Address }>(`/addresses/${encodeURIComponent(addressId)}`, {
+			method: 'PUT',
+			body: address,
+		});
+		setAddresses((current) => [
+			result.address,
+			...current.filter((item) => item.id !== addressId).map((item) => result.address.isPrimary ? { ...item, isPrimary: false } : item),
+		]);
+		return result.address;
+	}, []);
+
+	const setPrimaryAddress = useCallback(async (addressId: string) => {
+		const address = addresses.find((item) => item.id === addressId);
+		if (!address) throw new Error('Address not found.');
+		return updateAddress(addressId, {
+			label: address.label,
+			name: address.name,
+			phone: address.phone,
+			street: address.street,
+			city: address.city,
+			region: address.region,
+			postalCode: address.postalCode,
+			isPrimary: true,
+		});
+	}, [addresses, updateAddress]);
+
+	const deleteAddress = useCallback(async (addressId: string) => {
+		await apiRequest(`/addresses/${encodeURIComponent(addressId)}`, { method: 'DELETE' });
+		setAddresses((current) => current.filter((address) => address.id !== addressId));
+		await refreshAddresses();
+	}, [refreshAddresses]);
+
 	const signOut = useCallback(async () => {
 		await apiRequest('/auth/logout', { method: 'POST' });
 		window.localStorage.removeItem('bulldozed-guest-cart');
@@ -401,7 +641,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 		setCart([]);
 		setWishlist([]);
 		setOrders([]);
+		setAddresses([]);
 		setCustomers([]);
+		setInventoryMutations([]);
+		setProductImages([]);
 		setAdminOverview(null);
 	}, [notify]);
 
@@ -425,6 +668,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 		setOrders((current) => current.map((order) => order.id === orderId ? result.order : order));
 	}, [notify]);
 
+	const updateOrderStatuses = useCallback(async (orderIds: string[], status: string) => {
+		const result = await apiRequest<{ orders: Order[] }>('/admin/orders/bulk-status', {
+			method: 'PATCH',
+			body: { orderIds, status },
+		});
+		const updatedOrders = new Map(result.orders.map((order) => [order.id, order]));
+		setOrders((current) => current.map((order) => updatedOrders.get(order.id) ?? order));
+	}, []);
+
 	const addProduct = useCallback(async (product: Product) => {
 		const result = await apiRequest<{ product: Product }>('/admin/products', {
 			method: 'POST',
@@ -435,6 +687,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 					price: product.price,
 					compareAt: product.compareAt,
 					image: product.image,
+					images: product.images ?? [product.image],
 					badge: product.badge,
 					stock: product.stock,
 					sku: product.sku,
@@ -443,7 +696,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 			},
 		});
 		setProducts((current) => [result.product, ...current]);
-	}, []);
+		try {
+			await refreshInventoryMutations();
+		} catch {
+			setApiError('Inventory history could not be refreshed.');
+		}
+		try {
+			await refreshCollections();
+		} catch {
+			setApiError('Collections could not be refreshed.');
+		}
+	}, [refreshCollections, refreshInventoryMutations]);
 
 	const updateProduct = useCallback(async (product: Product) => {
 		const result = await apiRequest<{ product: Product }>(`/admin/products/${encodeURIComponent(product.id)}`, {
@@ -455,6 +718,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 					price: product.price,
 					compareAt: product.compareAt,
 					image: product.image,
+					images: product.images ?? [product.image],
 					badge: product.badge,
 					stock: product.stock,
 					sku: product.sku,
@@ -464,26 +728,59 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 			},
 		});
 		setProducts((current) => current.map((item) => item.id === product.id ? result.product : item));
-	}, []);
+		try {
+			await refreshInventoryMutations();
+		} catch {
+			setApiError('Inventory history could not be refreshed.');
+		}
+		try {
+			await refreshCollections();
+		} catch {
+			setApiError('Collections could not be refreshed.');
+		}
+	}, [refreshCollections, refreshInventoryMutations]);
 
 	const deleteProduct = useCallback(async (productId: string) => {
 		await apiRequest(`/admin/products/${encodeURIComponent(productId)}`, { method: 'DELETE' });
 		setProducts((current) => current.map((product) => product.id === productId ? { ...product, active: false } : product));
+		try {
+			await refreshInventoryMutations();
+		} catch {
+			setApiError('Inventory history could not be refreshed.');
+		}
+	}, [refreshInventoryMutations]);
+
+	const uploadProductImage = useCallback(async (file: File, displayName?: string) => {
+		const body = new FormData();
+		body.append('image', file, displayName?.trim() || file.name);
+		const result = await apiRequest<{ image: ProductImage }>('/admin/products/images', {
+			method: 'POST',
+			body,
+		});
+		setProductImages((current) => [result.image, ...current.filter((image) => image.id !== result.image.id)].slice(0, 100));
+		return result.image;
+	}, []);
+
+	const deleteProductImage = useCallback(async (imageId: string) => {
+		await apiRequest(`/admin/products/images/${encodeURIComponent(imageId)}`, { method: 'DELETE' });
+		setProductImages((current) => current.filter((image) => image.id !== imageId));
 	}, []);
 
 	const value = useMemo(() => ({
-		products, cart, wishlist, user, orders, customers, adminOverview, toast, apiError, loading,
+		products, cart, wishlist, user, orders, addresses, customers, collections, inventoryMutations, productImages, adminOverview, toast, apiError, loading,
 		addToCart, setQuantity, removeFromCart, clearCart, toggleWishlist, login,
 		requestRegistrationCode, resendRegistrationCode, verifyRegistrationCode,
-		requestPasswordReset, resetPassword, signOut, placeOrder, notify,
-		refreshProducts, refreshOrders, refreshCustomers, updateOrderStatus,
+		requestPasswordReset, resetPassword, updateProfile, requestEmailChange, verifyEmailChange,
+		refreshAddresses, createAddress, updateAddress, setPrimaryAddress, deleteAddress, signOut, placeOrder, notify,
+		refreshProducts, refreshOrders, getAdminOrders, refreshCustomers, getCustomerDetails, refreshCollections, createCollection, deleteCollection, refreshInventoryMutations, refreshProductImages, uploadProductImage, deleteProductImage, updateOrderStatus, updateOrderStatuses,
 		addProduct, updateProduct, deleteProduct,
 	}), [
-		products, cart, wishlist, user, orders, customers, adminOverview, toast, apiError, loading,
+		products, cart, wishlist, user, orders, addresses, customers, collections, inventoryMutations, productImages, adminOverview, toast, apiError, loading,
 		addToCart, setQuantity, removeFromCart, clearCart, toggleWishlist, login,
 		requestRegistrationCode, resendRegistrationCode, verifyRegistrationCode,
-		requestPasswordReset, resetPassword, signOut, placeOrder, notify,
-		refreshProducts, refreshOrders, refreshCustomers, updateOrderStatus,
+		requestPasswordReset, resetPassword, updateProfile, requestEmailChange, verifyEmailChange,
+		refreshAddresses, createAddress, updateAddress, setPrimaryAddress, deleteAddress, signOut, placeOrder, notify,
+		refreshProducts, refreshOrders, getAdminOrders, refreshCustomers, getCustomerDetails, refreshCollections, createCollection, deleteCollection, refreshInventoryMutations, refreshProductImages, uploadProductImage, deleteProductImage, updateOrderStatus, updateOrderStatuses,
 		addProduct, updateProduct, deleteProduct,
 	]);
 

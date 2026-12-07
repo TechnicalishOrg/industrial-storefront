@@ -2,12 +2,107 @@ import { randomBytes } from 'node:crypto';
 import { Router } from 'express';
 import mongoose from 'mongoose';
 import { z } from 'zod';
-import { AuditModel, CartModel, OrderModel, ProductModel, UserModel, WishlistModel } from '../models.ts';
+import { AddressModel, AuditModel, CartModel, OrderModel, ProductModel, UserModel, WishlistModel } from '../models.ts';
 import { currentUser, requireAdmin, requireUser } from '../middleware.ts';
-import { serializeOrder } from '../serializers.ts';
+import { serializeAddress, serializeOrder } from '../serializers.ts';
 
 const router = Router();
 router.use(requireUser);
+
+const addressSchema = z.object({
+	label: z.string().trim().min(1).max(40),
+	name: z.string().trim().min(2).max(100),
+	phone: z.string().trim().regex(/^[+0-9 ()-]{7,24}$/),
+	street: z.string().trim().min(4).max(200),
+	city: z.string().trim().min(2).max(100),
+	region: z.string().trim().min(2).max(100),
+	postalCode: z.string().trim().min(3).max(16).regex(/^[A-Za-z0-9 -]+$/),
+	isPrimary: z.boolean().optional(),
+}).strict();
+
+async function promotePrimaryAddress(userId: string, addressId: string) {
+	const selected = await AddressModel.findOne({ _id: addressId, userId }).select('_id');
+	if (!selected) return null;
+	await AddressModel.updateMany({ userId }, { $set: { isPrimary: false } });
+	return AddressModel.findOneAndUpdate(
+		{ _id: addressId, userId },
+		{ $set: { isPrimary: true } },
+		{ returnDocument: 'after', runValidators: true },
+	);
+}
+
+router.get('/addresses', async (request, response) => {
+	const userId = currentUser(request).id;
+	let addresses = await AddressModel.find({ userId }).sort({ updatedAt: -1 }).lean();
+	if (addresses.length && !addresses.some((address) => address.isPrimary)) {
+		await promotePrimaryAddress(userId, String(addresses[0]._id));
+		addresses = await AddressModel.find({ userId }).sort({ updatedAt: -1 }).lean();
+	}
+	response.json({ addresses: addresses.map(serializeAddress) });
+});
+
+router.post('/addresses', async (request, response) => {
+	const input = addressSchema.parse(request.body);
+	const userId = currentUser(request).id;
+	const count = await AddressModel.countDocuments({ userId });
+	if (count >= 20) {
+		response.status(409).json({ error: 'You can save up to 20 addresses.' });
+		return;
+	}
+	const address = await AddressModel.create({ ...input, isPrimary: false, userId });
+	const savedAddress = input.isPrimary || count === 0
+		? await promotePrimaryAddress(userId, String(address._id))
+		: address;
+	if (!savedAddress) {
+		throw new Error('The saved address could not be made primary.');
+	}
+	response.status(201).json({ address: serializeAddress(savedAddress) });
+});
+
+router.put('/addresses/:addressId', async (request, response) => {
+	if (!mongoose.isValidObjectId(request.params.addressId)) {
+		response.status(404).json({ error: 'Address not found.' });
+		return;
+	}
+	const input = addressSchema.parse(request.body);
+	const address = await AddressModel.findOneAndUpdate(
+		{ _id: request.params.addressId, userId: currentUser(request).id },
+		{ $set: input },
+		{ returnDocument: 'after', runValidators: true },
+	);
+	if (!address) {
+		response.status(404).json({ error: 'Address not found.' });
+		return;
+	}
+	const savedAddress = input.isPrimary
+		? await promotePrimaryAddress(currentUser(request).id, request.params.addressId)
+		: address;
+	if (!savedAddress) {
+		response.status(404).json({ error: 'Address not found.' });
+		return;
+	}
+	response.json({ address: serializeAddress(savedAddress) });
+});
+
+router.delete('/addresses/:addressId', async (request, response) => {
+	if (!mongoose.isValidObjectId(request.params.addressId)) {
+		response.status(404).json({ error: 'Address not found.' });
+		return;
+	}
+	const address = await AddressModel.findOneAndDelete({
+		_id: request.params.addressId,
+		userId: currentUser(request).id,
+	});
+	if (!address) {
+		response.status(404).json({ error: 'Address not found.' });
+		return;
+	}
+	if (address.isPrimary) {
+		const replacement = await AddressModel.findOne({ userId: currentUser(request).id }).sort({ updatedAt: -1 }).select('_id');
+		if (replacement) await promotePrimaryAddress(currentUser(request).id, String(replacement._id));
+	}
+	response.status(204).end();
+});
 
 const cartSchema = z.object({
 	items: z.array(z.object({
@@ -52,7 +147,7 @@ router.put('/cart', async (request, response) => {
 	await CartModel.findOneAndUpdate(
 		{ userId: currentUser(request).id },
 		{ $set: { items: normalized } },
-		{ upsert: true, new: true, runValidators: true },
+		{ upsert: true, runValidators: true },
 	);
 	response.json({ items: normalized });
 });
@@ -75,7 +170,7 @@ router.put('/wishlist', async (request, response) => {
 	await WishlistModel.findOneAndUpdate(
 		{ userId: currentUser(request).id },
 		{ $set: { productIds: validIds } },
-		{ upsert: true, new: true, runValidators: true },
+		{ upsert: true, runValidators: true },
 	);
 	response.json({ productIds: validIds });
 });
@@ -136,7 +231,13 @@ router.post('/orders', async (request, response) => {
 		return;
 	}
 
-	const stockChanges: Array<{ productId: string; quantity: number }> = [];
+	const stockChanges: Array<{
+		productId: string;
+		quantity: number;
+		productName: string;
+		before: { name: string; sku: string; price: number; stock: number; active: boolean };
+		after: { name: string; sku: string; price: number; stock: number; active: boolean };
+	}> = [];
 	let savedOrder: InstanceType<typeof OrderModel> | null = null;
 	try {
 		const orderItems = [];
@@ -145,10 +246,24 @@ router.post('/orders', async (request, response) => {
 			const product = await ProductModel.findOneAndUpdate(
 				{ _id: item.productId, active: true, stock: mongoose.trusted({ $gte: item.quantity }) },
 				{ $inc: { stock: -item.quantity } },
-				{ new: true },
+				{ returnDocument: 'after' },
 			);
 			if (!product) throw new Error('INSUFFICIENT_STOCK');
-			stockChanges.push({ productId: item.productId, quantity: item.quantity });
+			const before = {
+				name: product.name,
+				sku: product.sku,
+				price: product.price,
+				stock: product.stock + item.quantity,
+				active: product.active,
+			};
+			const after = { ...before, stock: product.stock };
+			stockChanges.push({
+				productId: item.productId,
+				quantity: item.quantity,
+				productName: product.name,
+				before,
+				after,
+			});
 			subtotal += product.price * item.quantity;
 			orderItems.push({
 				productId: String(product._id),
@@ -177,6 +292,16 @@ router.post('/orders', async (request, response) => {
 		await CartModel.findOneAndUpdate({ userId: owner.id }, { $set: { items: [] } });
 		await UserModel.updateOne({ _id: owner.id }, { $set: { phone: input.phone } });
 		await AuditModel.create({ actorId: owner.id, action: 'order.create', entityId: String(savedOrder._id) });
+		await AuditModel.create(stockChanges.map((change) => ({
+			actorId: owner.id,
+			action: 'product.sale',
+			entityId: change.productId,
+			details: {
+				productName: change.productName,
+				before: change.before,
+				after: change.after,
+			},
+		})));
 		response.status(201).json({ order: serializeOrder(savedOrder) });
 	} catch (error) {
 		if (!savedOrder) {
@@ -193,34 +318,96 @@ router.post('/orders', async (request, response) => {
 });
 
 router.get('/admin/overview', requireAdmin, async (_request, response) => {
-	const [productCount, customerCount, orderCount, revenue, statuses] = await Promise.all([
+	const now = new Date();
+	const seriesStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 5, 1));
+	const [productCount, customerCount, orderCount, revenue, statuses, monthlyRevenue] = await Promise.all([
 		ProductModel.countDocuments({ active: true }),
 		UserModel.countDocuments({ role: 'customer' }),
 		OrderModel.countDocuments(),
 		OrderModel.aggregate([{ $group: { _id: null, total: { $sum: '$total' } } }]),
 		OrderModel.aggregate([{ $group: { _id: '$status', count: { $sum: 1 } } }]),
+		OrderModel.aggregate([
+			{ $match: { createdAt: { $gte: seriesStart } } },
+			{
+				$group: {
+					_id: { year: { $year: '$createdAt' }, month: { $month: '$createdAt' } },
+					revenue: { $sum: '$total' },
+					orders: { $sum: 1 },
+				},
+			},
+		]),
 	]);
+	const monthlyRevenueByKey = new Map(monthlyRevenue.map((item) => [`${item._id.year}-${item._id.month}`, item]));
+	const revenueSeries = Array.from({ length: 6 }, (_, index) => {
+		const monthDate = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 5 + index, 1));
+		const key = `${monthDate.getUTCFullYear()}-${monthDate.getUTCMonth() + 1}`;
+		const entry = monthlyRevenueByKey.get(key);
+		return {
+			period: monthDate.toISOString().slice(0, 7),
+			label: monthDate.toLocaleString('en-IN', { month: 'short', timeZone: 'UTC' }).toUpperCase(),
+			revenue: entry?.revenue ?? 0,
+			orders: entry?.orders ?? 0,
+		};
+	});
 	response.json({
 		products: productCount,
 		customers: customerCount,
 		orders: orderCount,
 		revenue: revenue[0]?.total ?? 0,
 		statuses: Object.fromEntries(statuses.map((item) => [item._id, item.count])),
+		revenueSeries,
 	});
 });
 
+const orderListQuerySchema = z.object({
+	page: z.coerce.number().int().min(1).max(100_000).default(1),
+	limit: z.coerce.number().pipe(z.union([z.literal(30), z.literal(50), z.literal(100)])).default(30),
+	search: z.string().trim().max(100).optional(),
+	status: z.enum(['Confirmed', 'Processing', 'Shipped', 'Delivered', 'Cancelled']).optional(),
+	from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isValidDateOnly, 'Enter a valid date.').optional(),
+	to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isValidDateOnly, 'Enter a valid date.').optional(),
+}).strict().superRefine((query, context) => {
+	if (query.from && query.to && query.from > query.to) {
+		context.addIssue({ code: 'custom', path: ['from'], message: 'Start date must be on or before end date.' });
+	}
+});
+
+function isValidDateOnly(value: string) {
+	const date = new Date(`${value}T00:00:00.000Z`);
+	return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+function escapeRegex(value: string) {
+	return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 router.get('/admin/orders', requireAdmin, async (request, response) => {
-	const page = Math.max(1, Math.min(Number(request.query.page) || 1, 1000));
-	const limit = Math.max(1, Math.min(Number(request.query.limit) || 30, 100));
-	const status = request.query.status === undefined
-		? undefined
-		: z.enum(['Confirmed', 'Processing', 'Shipped', 'Delivered', 'Cancelled']).parse(request.query.status);
-	const query = status ? { status } : {};
+	const { page, limit, search, status, from, to } = orderListQuerySchema.parse(request.query);
+	const filters: Record<string, unknown> = {};
+	if (status) filters.status = status;
+	if (from || to) {
+		const createdAt: { $gte?: Date; $lt?: Date } = {};
+		if (from) createdAt.$gte = new Date(`${from}T00:00:00.000Z`);
+		if (to) {
+			const endExclusive = new Date(`${to}T00:00:00.000Z`);
+			endExclusive.setUTCDate(endExclusive.getUTCDate() + 1);
+			createdAt.$lt = endExclusive;
+		}
+		filters.createdAt = mongoose.trusted(createdAt);
+	}
+	if (search) {
+		const searchPattern = new RegExp(escapeRegex(search), 'i');
+		filters.$or = mongoose.trusted([
+			{ number: searchPattern },
+			{ 'customer.name': searchPattern },
+			{ 'customer.email': searchPattern },
+		]);
+	}
 	const [orders, total] = await Promise.all([
-		OrderModel.find(query).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit),
-		OrderModel.countDocuments(query),
+		OrderModel.find(filters).sort({ createdAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit),
+		OrderModel.countDocuments(filters),
 	]);
-	response.json({ orders: orders.map((order) => serializeOrder(order)), page, limit, total });
+	response.json({ orders: orders.map((order) => serializeOrder(order)), page, limit, total, totalPages: Math.ceil(total / limit) });
 });
 
 router.get('/admin/orders/:orderId', requireAdmin, async (request, response) => {
@@ -233,9 +420,42 @@ router.get('/admin/orders/:orderId', requireAdmin, async (request, response) => 
 });
 
 const statusSchema = z.object({ status: z.enum(['Confirmed', 'Processing', 'Shipped', 'Delivered', 'Cancelled']) }).strict();
+const bulkStatusSchema = z.object({
+	orderIds: z.array(z.string().min(1).max(100)).min(1).max(100)
+		.refine((orderIds) => new Set(orderIds).size === orderIds.length, 'Order IDs must be unique.'),
+	status: z.enum(['Confirmed', 'Processing', 'Shipped', 'Delivered', 'Cancelled']),
+}).strict();
+router.patch('/admin/orders/bulk-status', requireAdmin, async (request, response) => {
+	const { orderIds, status } = bulkStatusSchema.parse(request.body);
+	const orderFilter = { _id: mongoose.trusted({ $in: orderIds }) };
+	const existingOrders = await OrderModel.find(orderFilter).select('_id').lean();
+	if (existingOrders.length !== orderIds.length) {
+		response.status(404).json({ error: 'One or more selected orders could not be found.' });
+		return;
+	}
+
+	await OrderModel.updateMany(orderFilter, { $set: { status } }, { runValidators: true });
+	const updatedOrders = await OrderModel.find(orderFilter);
+	const ordersById = new Map(updatedOrders.map((order) => [String(order._id), order]));
+	const orderedOrders = orderIds.flatMap((orderId) => {
+		const order = ordersById.get(orderId);
+		return order ? [order] : [];
+	});
+	if (orderedOrders.length !== orderIds.length) {
+		response.status(409).json({ error: 'The selected orders changed while their statuses were being updated. Refresh and try again.' });
+		return;
+	}
+	await AuditModel.create(orderIds.map((orderId) => ({
+		actorId: currentUser(request).id,
+		action: 'order.status' as const,
+		entityId: orderId,
+	})));
+	response.json({ orders: orderedOrders.map((order) => serializeOrder(order)) });
+});
+
 router.patch('/admin/orders/:orderId', requireAdmin, async (request, response) => {
 	const { status } = statusSchema.parse(request.body);
-	const order = await OrderModel.findByIdAndUpdate(request.params.orderId, { status }, { new: true, runValidators: true });
+	const order = await OrderModel.findByIdAndUpdate(request.params.orderId, { status }, { returnDocument: 'after', runValidators: true });
 	if (!order) {
 		response.status(404).json({ error: 'Order not found.' });
 		return;
@@ -248,7 +468,7 @@ router.get('/admin/customers', requireAdmin, async (request, response) => {
 	const page = Math.max(1, Math.min(Number(request.query.page) || 1, 1000));
 	const limit = Math.max(1, Math.min(Number(request.query.limit) || 50, 100));
 	const [users, total] = await Promise.all([
-		UserModel.find({ role: 'customer' }).select('name email phone createdAt').sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+		UserModel.find({ role: 'customer' }).select('name email phone emailVerified createdAt').sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
 		UserModel.countDocuments({ role: 'customer' }),
 	]);
 	const userIds = users.map((user) => user._id);
@@ -263,12 +483,47 @@ router.get('/admin/customers', requireAdmin, async (request, response) => {
 			name: user.name,
 			email: user.email,
 			phone: user.phone ?? '',
+			emailVerified: user.emailVerified,
 			joined: user.createdAt,
 			orders: ordersByUser.get(String(user._id)) ?? 0,
 		})),
 		page,
 		limit,
 		total,
+	});
+});
+
+router.get('/admin/customers/:customerId', requireAdmin, async (request, response) => {
+	if (!mongoose.isValidObjectId(request.params.customerId)) {
+		response.status(404).json({ error: 'Customer not found.' });
+		return;
+	}
+	const customer = await UserModel.findOne({ _id: request.params.customerId, role: 'customer' })
+		.select('name email phone emailVerified createdAt')
+		.lean();
+	if (!customer) {
+		response.status(404).json({ error: 'Customer not found.' });
+		return;
+	}
+	const page = Math.max(1, Math.min(Number(request.query.page) || 1, 1000));
+	const limit = Math.max(1, Math.min(Number(request.query.limit) || 50, 100));
+	const [orders, totalOrders] = await Promise.all([
+		OrderModel.find({ userId: customer._id }).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit),
+		OrderModel.countDocuments({ userId: customer._id }),
+	]);
+	response.json({
+		customer: {
+			id: String(customer._id),
+			name: customer.name,
+			email: customer.email,
+			phone: customer.phone ?? '',
+			emailVerified: customer.emailVerified,
+			joined: customer.createdAt,
+		},
+		orders: orders.map((order) => serializeOrder(order)),
+		page,
+		limit,
+		totalOrders,
 	});
 });
 
