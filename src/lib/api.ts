@@ -8,29 +8,22 @@ export class ApiError extends Error {
 	}
 }
 
+const SURGE_BASE = import.meta.env.VITE_SURGE_BASE ?? 'https://industrial-storefront.surge.sh';
+
+function weservUrl(sourceUrl: string, width: number): string {
+	return `https://images.weserv.nl/?url=${encodeURIComponent(sourceUrl)}&w=${width}&q=80&output=webp`;
+}
+
 export function buildImageSrcSet(url: string): Record<number, string> | undefined {
-	if (url.startsWith('/api/products/images/')) {
-		const imageId = url.split('/').pop();
-		if (!imageId) return undefined;
-		const base = `/api/products/images/${imageId}`;
-		return {
-			200: `${base}/xtra-small`,
-			400: `${base}/xtra-small`,
-			800: `${base}/small`,
-			1200: `${base}/medium`,
-			1600: `${base}/big`,
-			2000: `${base}/large`,
-		};
-	}
 	if (url.startsWith('/assets/')) {
-		const assetPath = url.slice('/assets'.length);
+		const sourceUrl = `${SURGE_BASE}${url}`;
 		return {
-			200: `/api/products/assets/xtra-small${assetPath}`,
-			400: `/api/products/assets/xtra-small${assetPath}`,
-			800: `/api/products/assets/small${assetPath}`,
-			1200: `/api/products/assets/medium${assetPath}`,
-			1600: `/api/products/assets/big${assetPath}`,
-			2000: `/api/products/assets/large${assetPath}`,
+			200: weservUrl(sourceUrl, 200),
+			400: weservUrl(sourceUrl, 400),
+			800: weservUrl(sourceUrl, 800),
+			1200: weservUrl(sourceUrl, 1200),
+			1600: weservUrl(sourceUrl, 1600),
+			2000: weservUrl(sourceUrl, 2000),
 		};
 	}
 	return undefined;

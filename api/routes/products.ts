@@ -1,6 +1,6 @@
 import { createReadStream } from 'node:fs';
-import { access, mkdir, readFile, unlink } from 'node:fs/promises';
-import { basename, join, resolve, sep } from 'node:path';
+import { mkdir, readFile, unlink } from 'node:fs/promises';
+import { basename, join } from 'node:path';
 import sharp from 'sharp';
 import { Router } from 'express';
 import multer from 'multer';
@@ -119,26 +119,6 @@ async function generateImageVariants(inputPath: string, originalFilename: string
 	return variants;
 }
 
-async function generateAssetVariant(sourcePath: string, variant: string) {
-	const spec = IMAGE_VARIANTS[variant];
-	if (!spec) throw new Error('Unknown asset variant.');
-	const ext = sourcePath.split('.').pop() ?? 'jpg';
-	const base = sourcePath.slice(0, -(ext.length + 1));
-	const outFilename = `${basename(base)}-${variant}.${ext}`;
-	const outPath = join(config.assetVariantDirectory, outFilename);
-	try {
-		await access(outPath);
-		return { filename: outFilename, path: outPath };
-	} catch {
-		await mkdir(config.assetVariantDirectory, { recursive: true });
-		await sharp(sourcePath)
-			.resize({ width: spec.width, withoutEnlargement: true })
-			.toFormat('webp', { quality: 82 })
-			.toFile(outPath);
-		return { filename: outFilename, path: outPath };
-	}
-}
-
 publicRouter.get('/', async (request, response) => {
 	const filters = querySchema.parse(request.query);
 	const conditions: Record<string, unknown> = { active: true };
@@ -220,48 +200,6 @@ publicRouter.get('/images/:imageId/:variant', async (request, response, next) =>
 		.on('error', (error: NodeJS.ErrnoException) => {
 			if (error.code === 'ENOENT' && !response.headersSent) {
 				response.status(404).json({ error: 'Product image not found.' });
-				return;
-			}
-			next(error);
-		})
-		.pipe(response);
-});
-
-publicRouter.get(/\/assets\/([a-z0-9-]+)\/(.+)/, async (request, response, next) => {
-	const variant = imageVariantSchema.safeParse(request.params[0]);
-	if (!variant.success) {
-		response.status(400).json({ error: 'Invalid image variant.' });
-		return;
-	}
-	const rawPath = request.params[1];
-	if (
-		!rawPath ||
-		rawPath.includes('..') ||
-		rawPath.startsWith('/') ||
-		!/^[A-Za-z0-9._/-]+\.(png|jpg|jpeg|webp|gif)$/i.test(rawPath)
-	) {
-		response.status(400).json({ error: 'Invalid asset path.' });
-		return;
-	}
-	const resolvedSource = resolve(config.publicDirectory, rawPath);
-	if (!resolvedSource.startsWith(config.publicDirectory + sep)) {
-		response.status(400).json({ error: 'Invalid asset path.' });
-		return;
-	}
-	const sourcePath = join(config.publicDirectory, 'assets', rawPath);
-	try {
-		await access(sourcePath);
-	} catch {
-		response.status(404).json({ error: 'Asset not found.' });
-		return;
-	}
-	const { path: outPath } = await generateAssetVariant(sourcePath, variant.data);
-	response.set('Content-Type', 'image/webp');
-	response.set('Cache-Control', 'public, max-age=31536000, immutable');
-	createReadStream(outPath)
-		.on('error', (error: NodeJS.ErrnoException) => {
-			if (error.code === 'ENOENT' && !response.headersSent) {
-				response.status(404).json({ error: 'Asset not found.' });
 				return;
 			}
 			next(error);
